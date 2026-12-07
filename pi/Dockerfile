@@ -1,7 +1,9 @@
 FROM node:24-trixie-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates chromium fd-find git jq perl ripgrep sudo tmux util-linux xauth xvfb \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates chromium curl fd-find fzf git jq perl ripgrep \
+        sudo tmux unzip util-linux xauth xvfb \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.7.0 playwright-core@1.65.2 \
