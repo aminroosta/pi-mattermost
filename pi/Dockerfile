@@ -1,10 +1,14 @@
-FROM node:24-bookworm-slim
+FROM node:24-trixie-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates fd-find git jq perl ripgrep tmux util-linux \
+    && apt-get install -y --no-install-recommends ca-certificates chromium fd-find git jq perl ripgrep sudo tmux util-linux xauth xvfb \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
-    && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.7.0
+    && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.7.0 playwright-core@1.65.2 \
+    && printf '%s\n' 'node ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/node \
+    && chmod 0440 /etc/sudoers.d/node
+
+ENV PI_PLAYWRIGHT_CORE=/usr/local/lib/node_modules/playwright-core
 
 COPY pi/mux pi/mattermost /usr/local/bin/
 COPY pi/tmux.conf /home/node/.tmux.conf
@@ -16,4 +20,9 @@ RUN install -d -o node -g node -m 0700 /var/lib/pi-mattermost /var/lib/pi-matter
 
 USER node
 WORKDIR /workspace
-CMD ["sleep", "infinity"]
+# Docker's default profile blocks Chromium's sandbox. Keep sudo unavailable to the browser process.
+CMD ["setpriv", "--no-new-privs", \
+    "xvfb-run", "-a", "-s", "-screen 0 1440x900x24 -nolisten tcp", \
+    "chromium", "--ozone-platform=x11", "--no-sandbox", "--user-data-dir=/tmp/pi-browser", \
+    "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222", \
+    "--no-first-run", "--no-default-browser-check", "about:blank"]

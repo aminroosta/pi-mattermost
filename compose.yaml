@@ -54,12 +54,11 @@ services:
       context: .
       dockerfile: pi/Dockerfile
     init: true
+    shm_size: 256mb
     environment:
       MATTERMOST_URL: http://mattermost:8065
       PI_CODING_AGENT_DIR: /var/lib/pi-mattermost/pi
       PI_SKIP_VERSION_CHECK: "1"
-    security_opt:
-      - no-new-privileges:true
     volumes:
       - agents:/var/lib/pi-mattermost
     networks: [chat]
