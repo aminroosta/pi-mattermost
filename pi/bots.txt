@@ -1,4 +1,4 @@
-Newton
-Heisenberg
-Leibniz
-daVinci
+Newton openai-codex/gpt-6.2-sol:high
+Heisenberg openai-codex/gpt-6.2-sol:high
+Leibniz openai-codex/gpt-6.2-sol:high
+daVinci openai-codex/gpt-6.2-sol:high

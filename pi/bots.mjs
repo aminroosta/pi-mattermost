@@ -1,8 +1,29 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 const tokensPath = "/var/lib/pi-mattermost/bot-tokens.json";
-const roster = (await readFile(new URL("./bots.txt", import.meta.url), "utf8")).trim().split("\n");
+
+function parseRoster(text) {
+  const bots = [];
+  const names = new Set();
+  for (const [index, source] of text.split(/\r?\n/).entries()) {
+    const line = source.trim();
+    if (!line || line.startsWith("#")) continue;
+    const [display, model, ...extra] = line.split(/\s+/);
+    const name = display.toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]*$/.test(name) ||
+        !/^[a-z0-9][a-z0-9_-]*\/\S+$/.test(model ?? "") || extra.length) {
+      throw new Error(`pi/bots.txt:${index + 1}: Use Name provider/model:effort, for example Newton openai-codex/gpt-6.2-sol:high.`);
+    }
+    if (names.has(name)) throw new Error(`pi/bots.txt:${index + 1}: @${name} is already listed. Use a different bot name.`);
+    names.add(name);
+    bots.push({ name, display, model });
+  }
+  if (!bots.length) throw new Error("Add at least one bot to pi/bots.txt, then run make up again.");
+  return bots;
+}
 
 function parse(text, label) {
   try {
@@ -38,29 +59,54 @@ async function usable(name, token) {
   return user.username === name && user.is_bot === true && user.roles === "system_user";
 }
 
-async function plan(input) {
+function owner(users) {
+  return users
+    .filter((user) => !user.is_bot && !user.delete_at && user.roles?.split(" ").includes("system_admin"))
+    .sort((a, b) => a.create_at - b.create_at || a.username.localeCompare(b.username))[0]?.username;
+}
+
+function chooseTeam(input, name, pinned) {
+  const teams = (parse(input, "Mattermost teams") ?? []).filter((team) => team.delete_at === 0);
+  if (!teams.length) throw new Error("Create a team in Mattermost, then try again.");
+  if (pinned) {
+    const team = teams.find((team) => team.id === pinned);
+    if (!team) throw new Error("Your project team is no longer active. Restore it in Mattermost, then try again.");
+    if (name && name !== team.name) throw new Error(`Projects already use team ${team.name}.`);
+    return team;
+  }
+  if (name) {
+    const team = teams.find((team) => team.name === name);
+    if (!team) throw new Error(`No active Mattermost team named ${name}. Check the team name in its Mattermost URL.`);
+    return team;
+  }
+  if (teams.length !== 1) {
+    throw new Error(`Choose a team: ${teams.map((team) => team.name).join(", ")}. Set TEAM to its name.`);
+  }
+  return teams[0];
+}
+
+async function plan(input, roster) {
   const users = parse(input, "Mattermost users") ?? [];
-  if (!users.some((user) => !user.is_bot && !user.delete_at && user.roles?.split(" ").includes("system_admin"))) {
+  if (!owner(users)) {
     console.log("needs-admin");
     return;
   }
 
   const tokens = await readTokens();
-  for (const display of roster) {
-    const name = display.toLowerCase();
+  for (const { name, display } of roster) {
     const user = users.find((user) => user.username === name);
     let action;
     if (!user) {
       action = "create";
     } else if (user.delete_at) {
-      throw new Error(`@${name} is disabled in Mattermost; restore it before running setup.`);
+      throw new Error(`@${name} is disabled. Reactivate it in Mattermost, then run make up again.`);
     } else if (!user.is_bot) {
       if (user.email !== `${name}@bots.pi-mattermost.invalid` || user.roles !== "system_user") {
-        throw new Error(`@${name} is already in use by a human account. Setup will not convert it.`);
+        throw new Error(`@${name} is already a Mattermost user. Give the bot another name in pi/bots.txt, then run make up again.`);
       }
       action = "convert"; // Resume a setup interrupted between creating and converting the user.
     } else if (user.roles !== "system_user") {
-      throw new Error(`@${name} has elevated Mattermost permissions. Setup will not provision it.`);
+      throw new Error(`@${name} has extra Mattermost permissions. Remove them or give the bot another name in pi/bots.txt.`);
     } else if (!(await usable(name, tokens[name]))) {
       action = "token";
     }
@@ -68,8 +114,8 @@ async function plan(input) {
   }
 }
 
-async function save(name, input) {
-  if (!roster.some((display) => display.toLowerCase() === name)) throw new Error("Unknown bot.");
+async function save(name, input, roster) {
+  if (!roster.some((bot) => bot.name === name)) throw new Error("Unknown bot.");
   const [credential] = parse(input, "generated bot credential") ?? [];
   if (!(await usable(name, credential?.token))) {
     throw new Error(`Mattermost did not issue a usable token for @${name}.`);
@@ -86,13 +132,57 @@ async function save(name, input) {
   }
 }
 
+async function setupBots(input, roster, ownerName) {
+  const [credential] = parse(input, "temporary setup credential") ?? [];
+  if (!credential?.token) throw new Error("Could not sign in to set up the bots.");
+  const { Mattermost } = await import("./client.ts");
+  const admin = new Mattermost(ownerName, credential.token);
+  const { id: ownerId } = await admin.api("GET", "/users/me");
+  const preferencesPath = `/users/${ownerId}/preferences`;
+  const category = "direct_channel_show";
+  const existing = (await admin.api("GET", preferencesPath)) ?? [];
+  const preferences = [];
+
+  for (const { name } of roster) {
+    const user = await admin.api("GET", "/users/username/" + encodeURIComponent(name));
+    const path = fileURLToPath(new URL(`./avatars/${name}.jpg`, import.meta.url));
+    if (existsSync(path)) {
+      await admin.request("POST", `/users/${user.id}/image`, undefined, [["image", path]]);
+    }
+
+    const channel = await admin.api("POST", "/channels/direct", [ownerId, user.id]);
+    // Match Mattermost's "open DM" action without reopening chats the user has closed.
+    if (!existing.some((preference) => preference.category === category && preference.name === user.id)) {
+      preferences.push(
+        { user_id: ownerId, category, name: user.id, value: "true" },
+        { user_id: ownerId, category: "channel_open_time", name: channel.id, value: String(Date.now()) },
+      );
+    }
+  }
+  if (preferences.length) await admin.api("PUT", preferencesPath, preferences);
+}
+
 try {
-  // Read mmctl JSON from stdin so access tokens never appear in command arguments.
-  let input = "";
-  for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk;
-  if (process.argv[2] === "plan") await plan(input);
-  else if (process.argv[2] === "save") await save(process.argv[3], input);
-  else throw new Error("Expected plan or save.");
+  const command = process.argv[2];
+  const roster = parseRoster(await readFile(new URL("./bots.txt", import.meta.url), "utf8"));
+  if (command === "roster") {
+    for (const { name, display, model } of roster) console.log([name, display, model].join("\t"));
+  } else {
+    // Read mmctl JSON from stdin so access tokens never appear in command arguments.
+    let input = "";
+    for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk;
+    if (command === "plan") await plan(input, roster);
+    else if (command === "save") await save(process.argv[3], input, roster);
+    else if (command === "setup") await setupBots(input, roster, process.argv[3]);
+    else if (command === "owner") {
+      const username = owner(parse(input, "Mattermost users") ?? []);
+      if (!username) throw new Error("Run make up and create your Mattermost account when prompted.");
+      console.log(username);
+    } else if (command === "team") {
+      const team = chooseTeam(input, process.argv[3], process.argv[4] ?? process.env.PI_MATTERMOST_TEAM_ID);
+      console.log([team.id, team.name].join("\t"));
+    } else throw new Error("Expected roster, plan, save, setup, owner, or team.");
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

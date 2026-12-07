@@ -37,6 +37,7 @@ services:
       MM_LOGSETTINGS_ENABLESENTRY: "false"
       MM_PLUGINSETTINGS_ENABLE: "false"
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "false"
+      MM_TEAMSETTINGS_EXPERIMENTALDEFAULTCHANNELS: "town-square"
     volumes:
       - mattermost-config:/mattermost/config
       - mattermost-data:/mattermost/data

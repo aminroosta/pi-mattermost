@@ -5,25 +5,26 @@ umask 077
 session=pi-mattermost
 application=/opt/pi-mattermost
 
-if [[ "${1:-}" == provider ]]; then
-  for provider in openai-codex anthropic; do
-    if pi auth check --provider "$provider" >/dev/null 2>&1; then
+roster=$(node "$application/bots.mjs" roster)
+if [[ "${1:-}" == missing-auth ]]; then
+  declare -A checked=()
+  while IFS=$'\t' read -r _ _ model; do
+    provider=${model%%/*}
+    [[ -z "${checked[$provider]:-}" ]] || continue
+    checked[$provider]=1
+    if ! pi auth check --provider "$provider" </dev/null >/dev/null 2>&1; then
       printf '%s\n' "$provider"
-      break
     fi
-  done
+  done <<< "$roster"
   exit 0
 fi
 
-[[ "${1:-}" == panes ]] && [[ "${2:-}" == openai-codex || "${2:-}" == anthropic ]] || exit 2
-provider=$2
+[[ "${1:-}" == panes ]] || exit 2
+owner=${2:?Missing Mattermost owner}
 mx() { mux --session "$session" "$@"; }
 
-mapfile -t roster < "$application/bots.txt"
-for display in "${roster[@]}"; do
-  name=${display,,}
-  command=(pi --models "$provider/*" --session-id "$name" --name "$display"
-    --append-system-prompt "$application/SYSTEM.md" --append-system-prompt "You are $display.")
+while IFS=$'\t' read -r name display model; do
+  command=("$application/agent" "$model" "$name" "$display" "$owner")
   if ! tmux has-session -t "=$session" 2>/dev/null; then
     mx tab new agents --cwd /workspace -- "${command[@]}" >/dev/null
     mx pane rename agents/main "$name" >/dev/null
@@ -38,4 +39,4 @@ for display in "${roster[@]}"; do
     fi
   fi
   tmux select-layout -t "$session:⚙ agents" tiled >/dev/null
-done
+done <<< "$roster"
