@@ -4,7 +4,7 @@ DC := docker compose
 MMCTL := $(DC) exec -T mattermost /mattermost/bin/mmctl --local --json
 BOTS := $(DC) exec -T agents node /opt/pi-mattermost/bots.mjs
 PLAN_BOTS := $(MMCTL) user list --all --no-stat </dev/null | $(BOTS) plan
-LAUNCH := $(DC) exec -T agents /opt/pi-mattermost/launch
+LAUNCH := $(DC) exec -T agents /opt/pi-mattermost/launch-agents.sh
 export TEAM
 
 # GNU Make treats the folder argument as another goal. In add mode it is data,
@@ -16,7 +16,7 @@ MAKEFLAGS += -s
 .PHONY: add
 add:
 	@if [[ "$$ADD_GOALS" != 'add '* ]]; then echo 'Usage: make add ../storefront' >&2; exit 1; fi; \
-	bash pi/add-project "$${ADD_GOALS#add }" $(DC)
+	bash scripts/add-project.sh "$${ADD_GOALS#add }" $(DC)
 
 %: ;
 else
@@ -72,7 +72,7 @@ up:
 	  done <<< "$$plan"; \
 	fi; \
 	owner=$$($(MMCTL) user list --all --no-stat </dev/null | $(BOTS) owner); \
-	town_square_path=$$(bash pi/setup-team "$$owner" $(DC)) || { printf 'Open Mattermost: %b%s%b\n' "$$value" "$$url" "$$reset" >&2; exit 1; }; \
+	town_square_path=$$(bash scripts/setup-team.sh "$$owner" $(DC)) || { printf 'Open Mattermost: %b%s%b\n' "$$value" "$$url" "$$reset" >&2; exit 1; }; \
 	missing_auth=$$($(LAUNCH) missing-auth </dev/null); \
 	if [[ -n "$$missing_auth" ]]; then \
 	  if [[ ! -t 0 || ! -t 1 ]]; then \

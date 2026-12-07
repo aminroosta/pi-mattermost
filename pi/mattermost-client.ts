@@ -30,7 +30,7 @@ export class Mattermost {
       throw new Error(`Could not load the bot credentials from ${tokensPath}. Run make up on the host to check setup.`);
     }
     if (typeof token !== "string" || !token.trim()) {
-      throw new Error(`No Mattermost credentials for @${member}. Check the bot name in pi/bots.txt, then run make up on the host.`);
+      throw new Error(`No Mattermost credentials for @${member}. Check the bot name in pi/bot-roster.txt, then run make up on the host.`);
     }
     return new Mattermost(member, token);
   }

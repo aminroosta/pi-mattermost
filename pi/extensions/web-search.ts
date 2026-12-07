@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import type { Browser, Page } from "playwright-core";
@@ -123,27 +121,9 @@ function abortIfNeeded(signal: AbortSignal | undefined) {
   if (signal?.aborted) throw new Error("web search aborted");
 }
 
-async function browserEndpoint() {
-  if (process.env.PI_BROWSER_WS_ENDPOINT) return process.env.PI_BROWSER_WS_ENDPOINT;
-  if (!process.env.PI_BROWSER_USER_DATA_DIR) return "http://127.0.0.1:9222";
-  const portFile = join(process.env.PI_BROWSER_USER_DATA_DIR, "DevToolsActivePort");
-  let contents: string;
-  try {
-    contents = await readFile(portFile, "utf8");
-  } catch {
-    throw new Error(`Browser remote debugging is not active (${portFile}).`);
-  }
-  const [port, path] = contents.trim().split(/\r?\n/);
-  if (!/^\d+$/.test(port) || !path?.startsWith("/devtools/browser/")) {
-    throw new Error(`Invalid browser DevToolsActivePort: ${portFile}`);
-  }
-  return `ws://127.0.0.1:${port}${path}`;
-}
-
 async function connectBrowser(): Promise<Browser> {
-  const endpoint = await browserEndpoint();
   try {
-    const browser = await chromium.connectOverCDP(endpoint, { timeout: 25000 });
+    const browser = await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 25000 });
     if (!browser.contexts().length) {
       await browser.close();
       throw new Error("Browser has no default browser context");

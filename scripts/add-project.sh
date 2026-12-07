@@ -83,7 +83,7 @@ dc exec -T agents sh -c '
     exit 1
   fi
 ' sh "$mount" "$folder" </dev/null
-dc exec -T agents /opt/pi-mattermost/launch panes "$owner" </dev/null
+dc exec -T agents /opt/pi-mattermost/launch-agents.sh panes "$owner" </dev/null
 
 url="http://$(dc port mattermost 8065)/$team_name/channels/$name"
 accent= value= reset=

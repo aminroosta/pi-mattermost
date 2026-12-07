@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { directory, Mattermost } from "./client.ts";
+import { directory, Mattermost } from "./mattermost-client.ts";
 
 type Post = {
   id: string; channel_id: string; root_id: string; user_id: string;

@@ -56,8 +56,6 @@ surf -s=browser screenshot
 
 `surf` and `web_search` connect to shared Chromium at `http://127.0.0.1:9222`.
 
-For a non-default browser, set `PI_BROWSER_WS_ENDPOINT` or `PI_BROWSER_USER_DATA_DIR` before attaching. Detach an existing session before changing connection settings.
-
 ```bash
 # The shared browser stays open.
 surf -s=browser detach

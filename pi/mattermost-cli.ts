@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { Mattermost } from "./client.ts";
+import { Mattermost } from "./mattermost-client.ts";
 
 const help = `Usage: mattermost [METHOD] /api/path [options]
 

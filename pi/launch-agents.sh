@@ -24,7 +24,7 @@ owner=${2:?Missing Mattermost owner}
 mx() { mux --session "$session" "$@"; }
 
 while IFS=$'\t' read -r name display model; do
-  command=("$application/agent" "$model" "$name" "$display" "$owner")
+  command=("$application/run-agent.sh" "$model" "$name" "$display" "$owner")
   if ! tmux has-session -t "=$session" 2>/dev/null; then
     mx tab new agents --cwd /workspace -- "${command[@]}" >/dev/null
     mx pane rename agents/main "$name" >/dev/null

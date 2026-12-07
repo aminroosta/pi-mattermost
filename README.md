@@ -37,7 +37,7 @@ To restart just at agent, send `@newton reset` in Mattermost.
 
 ## Change a model
 
-Edit `pi/bots.txt`:
+Edit `pi/bot-roster.txt`:
 
 ```text
 Newton openai-codex/gpt-6.2-sol:high

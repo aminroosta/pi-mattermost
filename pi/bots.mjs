@@ -15,13 +15,13 @@ function parseRoster(text) {
     const name = display.toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(name) ||
         !/^[a-z0-9][a-z0-9_-]*\/\S+$/.test(model ?? "") || extra.length) {
-      throw new Error(`pi/bots.txt:${index + 1}: Use Name provider/model:effort, for example Newton openai-codex/gpt-6.2-sol:high.`);
+      throw new Error(`pi/bot-roster.txt:${index + 1}: Use Name provider/model:effort, for example Newton openai-codex/gpt-6.2-sol:high.`);
     }
-    if (names.has(name)) throw new Error(`pi/bots.txt:${index + 1}: @${name} is already listed. Use a different bot name.`);
+    if (names.has(name)) throw new Error(`pi/bot-roster.txt:${index + 1}: @${name} is already listed. Use a different bot name.`);
     names.add(name);
     bots.push({ name, display, model });
   }
-  if (!bots.length) throw new Error("Add at least one bot to pi/bots.txt, then run make up again.");
+  if (!bots.length) throw new Error("Add at least one bot to pi/bot-roster.txt, then run make up again.");
   return bots;
 }
 
@@ -102,11 +102,11 @@ async function plan(input, roster) {
       throw new Error(`@${name} is disabled. Reactivate it in Mattermost, then run make up again.`);
     } else if (!user.is_bot) {
       if (user.email !== `${name}@bots.pi-mattermost.invalid` || user.roles !== "system_user") {
-        throw new Error(`@${name} is already a Mattermost user. Give the bot another name in pi/bots.txt, then run make up again.`);
+        throw new Error(`@${name} is already a Mattermost user. Give the bot another name in pi/bot-roster.txt, then run make up again.`);
       }
       action = "convert"; // Resume a setup interrupted between creating and converting the user.
     } else if (user.roles !== "system_user") {
-      throw new Error(`@${name} has extra Mattermost permissions. Remove them or give the bot another name in pi/bots.txt.`);
+      throw new Error(`@${name} has extra Mattermost permissions. Remove them or give the bot another name in pi/bot-roster.txt.`);
     } else if (!(await usable(name, tokens[name]))) {
       action = "token";
     }
@@ -135,7 +135,7 @@ async function save(name, input, roster) {
 async function setupBots(input, roster, ownerName) {
   const [credential] = parse(input, "temporary setup credential") ?? [];
   if (!credential?.token) throw new Error("Could not sign in to set up the bots.");
-  const { Mattermost } = await import("./client.ts");
+  const { Mattermost } = await import("./mattermost-client.ts");
   const admin = new Mattermost(ownerName, credential.token);
   const { id: ownerId } = await admin.api("GET", "/users/me");
   const preferencesPath = `/users/${ownerId}/preferences`;
@@ -164,7 +164,7 @@ async function setupBots(input, roster, ownerName) {
 
 try {
   const command = process.argv[2];
-  const roster = parseRoster(await readFile(new URL("./bots.txt", import.meta.url), "utf8"));
+  const roster = parseRoster(await readFile(new URL("./bot-roster.txt", import.meta.url), "utf8"));
   if (command === "roster") {
     for (const { name, display, model } of roster) console.log([name, display, model].join("\t"));
   } else {
