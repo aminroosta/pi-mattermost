@@ -78,7 +78,7 @@ Sessions attached to the same browser share tabs and storage.
 
 ## References
 
-`surf --help <command>` shows options for the installed version. Use `web_fetch` for the upstream guides:
+`surf --help <command>` shows options for the installed version. Fetch the upstream Markdown guides with `curl -fsSL`:
 
 - [Command reference and session management](https://raw.githubusercontent.com/microsoft/playwright-cli/main/README.md)
 - [Running Playwright code](https://raw.githubusercontent.com/microsoft/playwright-cli/main/skills/playwright-cli/references/running-code.md) — batching, waits, tabs, screenshots, downloads, and limits.

@@ -1,11 +1,5 @@
 SHELL := /bin/bash
 
-ifneq ($(shell test -d '$(subst ','"'"',$(HOME))/.pi/agent/extensions' && echo yes),)
-# Keep Compose’s usual project override when adding the optional extensions file.
-override COMPOSE_FILE := $(or $(COMPOSE_FILE),compose.yaml$(addprefix :,$(firstword $(wildcard compose.override.yaml compose.override.yml)))):pi/compose.extensions.yaml
-export COMPOSE_FILE
-endif
-
 DC := docker compose
 MMCTL := $(DC) exec -T mattermost /mattermost/bin/mmctl --local --json
 BOTS := $(DC) exec -T agents node /opt/pi-mattermost/bots.mjs

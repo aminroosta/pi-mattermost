@@ -72,10 +72,6 @@ if ! cmp -s "$temporary" "$override"; then
   mv -- "$temporary" "$override"
   printf 'Restarting the agents to open the project folder…\n'
 fi
-# Make can select the extensions override before the first project override exists.
-if [[ "${COMPOSE_FILE:-}" == compose.yaml:pi/compose.extensions.yaml ]]; then
-  export COMPOSE_FILE="compose.yaml:$override:pi/compose.extensions.yaml"
-fi
 dc --progress quiet up -d --no-deps --wait --wait-timeout 60 agents
 dc exec -T agents sh -c '
   if ! mountpoint -q "$1"; then
