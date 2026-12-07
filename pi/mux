@@ -1,0 +1,791 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+VERSION=0.1.1
+
+launch() {
+    local gate=$1 deadline=$((SECONDS + 20))
+    shift
+    while [[ ! -f $gate/go ]]; do
+        (( SECONDS < deadline )) || { rm -rf -- "$gate"; exit 124; }
+        sleep 0.02
+    done
+    rm -rf -- "$gate"
+    exec "$@"
+}
+
+record() {
+    local program
+    program=$(cat <<'PERL'
+use strict;
+use warnings;
+use Encode qw(decode encode FB_DEFAULT);
+use IO::Handle;
+my ($dir) = @ARGV;
+open my $raw, ">>", "$dir/raw" or die "raw: $!";
+open my $text, ">>", "$dir/text" or die "text: $!";
+binmode $raw; binmode $text; binmode STDIN;
+$raw->autoflush(1); $text->autoflush(1);
+my ($state, $cr, $pending) = ("text", 0, "");
+sub emit {
+    my ($last) = @_;
+    my $rest = "";
+    if (!$last && $pending =~ s/([\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})$//) {
+        $rest = $1;
+    }
+    print {$text} encode("UTF-8", decode("UTF-8", $pending, FB_DEFAULT)) or die "write: $!";
+    $pending = $rest;
+}
+open my $ready, ">", "$dir/ready" or die "ready: $!"; close $ready;
+while (1) {
+    my $n = sysread STDIN, my $chunk, 16384;
+    defined $n or die "read: $!";
+    last unless $n;
+    print {$raw} $chunk or die "write: $!";
+    for my $c (split //, $chunk) {
+        my $o = ord $c;
+        if ($state eq "text") {
+            if ($c eq "\e") { $state = "esc"; $cr = 0; }
+            elsif ($c eq "\r") { $pending .= "\n"; $cr = 1; }
+            elsif ($c eq "\n") { $pending .= "\n" unless $cr; $cr = 0; }
+            else { $cr = 0; $pending .= $c if $c eq "\t" || ($o >= 32 && $o != 127); }
+        } elsif ($state eq "esc") {
+            if ($c eq "[") { $state = "csi"; }
+            elsif ($c eq "]") { $state = "osc"; }
+            elsif ($c =~ /[PX^_]/) { $state = "string"; }
+            elsif ($o >= 32 && $o <= 47) { $state = "esc_mid"; }
+            else { $state = "text"; }
+        } elsif ($state eq "csi") {
+            $state = "text" if $o >= 64 && $o <= 126;
+            $state = "esc" if $c eq "\e";
+        } elsif ($state eq "esc_mid") {
+            $state = "text" if $o >= 48 && $o <= 126;
+        } elsif ($state eq "osc" || $state eq "string") {
+            if ($c eq "\e") { $state .= "_esc"; }
+            elsif ($state eq "osc" && $c eq "\a") { $state = "text"; }
+        } else {
+            if ($c eq "\\") { $state = "text"; }
+            elsif ($c ne "\e") { $state =~ s/_esc$//; }
+        }
+    }
+    emit(0);
+}
+emit(1);
+close $raw or die "close: $!";
+close $text or die "close: $!";
+open my $closed, ">", "$dir/closed" or die "closed: $!"; close $closed;
+PERL
+)
+    exec perl -e "$program" "$1"
+}
+
+case ${1-} in
+    _launch) shift; launch "$@"; exit ;;
+    _record) shift; record "$@"; exit ;;
+esac
+
+usage() {
+    cat <<'HELP'
+mux — run commands in tabs and panes, send input, and read output
+
+Usage: mux [--session NAME] COMMAND
+
+  list                                      List live tabs and panes as JSON
+  tab new NAME [--cwd DIR] [--agent TASK | -- PROGRAM ARG...]
+  tab rename TAB NAME | tab close TAB
+  pane split PANE (--right | --down) [--name NAME] [--cwd DIR]
+             [--agent TASK | -- PROGRAM ARG...]
+  pane rename PANE NAME | pane close PANE
+  pane adopt PANE [--name NAME]              Start recording an existing pane
+  pane resize PANE [--width N] [--height N]
+  pane zoom PANE (--on | --off)
+  focus TAB_OR_PANE                          Explicitly change human UI focus
+  send PANE [--enter] TEXT                   Literal text, optionally submitted
+  send PANE [--enter] --stdin                Preserve multiline input from stdin
+  keys PANE KEY...                          e.g. ctrl+c, escape, up, enter
+  read PANE [-n N] [-f] [--since CURSOR] [--raw] [--json]
+  screen PANE [-n N] [--ansi] [--json]        Rendered screen, optionally with scrollback
+  wait PANE --match TEXT [--since CURSOR] [--timeout 30s]
+  path PANE [--raw]                          Print the saved output's filesystem path
+
+Targets: stable IDs returned by list/create, or TAB/PANE names (e.g. dev/main).
+New tabs have a pane named main. Existing unmanaged panes are named p<number>.
+Tab display names start with ⚙; CLI addresses stay plain (dev/main).
+Names do not depend on display names once managed. New panes never steal focus.
+
+screen defaults to the current viewport; -n N returns up to N rendered lines
+from the end of the screen and available scrollback (including blank lines).
+read defaults to the last 100 lines; -n 0 -f follows only new output.
+--json returns {pane,text,cursor}; --since retrieves only unread bytes.
+-f streams output (no JSON) and ends when the recorder reaches EOF.
+Existing panes are recorded from first adopt/read/send/keys/wait, not retroactively.
+Finished panes close automatically; output remains readable by stable pane ID.
+Prefer the default session and at most four panes per tab to keep everything visible.
+
+Run commands (put programs after --; use a shell for pipelines or &&):
+  mux tab new dev --cwd "$PWD" -- npm run dev
+  mux pane split dev/main --down --name tests -- npm test
+  mux read dev/tests
+  mux wait dev/main --match 'ready' --timeout 30s
+  mux tab new build -- sh -lc 'make build && make test'
+  mux keys dev/main ctrl+c
+Without a program or --agent, new panes use the default shell/command.
+
+Interactive agents (normal settings and extensions; task passed at startup):
+  mux tab new review --cwd "$PWD" --agent 'Review the implementation without editing files.'
+  mux pane split review/main --right --name tests --agent 'Review the tests without editing files.'
+  mux screen review/main -n 100
+  mux send review/main --enter 'Also check error handling.'
+  mux send review/tests --enter 'Focus on missing edge cases.'
+  mux send review/main --enter --stdin <<'EOF'
+Check empty input.
+Check connection timeouts.
+EOF
+
+--agent starts an interactive agent in the new pane; it cannot be combined with a program.
+Use screen PANE -n 100 to inspect agents; increase the limit when needed.
+Use read for ordinary command logs.
+
+Exit codes: 0 success, 1 operation failed, 2 usage error, 3 wait timed out.
+HELP
+}
+
+fail() {
+    local code=$1 message=$2 status=${3:-1}
+    [[ -z ${FAILURE-} ]] || printf 'reported\n' >"$FAILURE"
+    jq -cn --arg code "$code" --arg message "$message" \
+        '{error:{code:$code,message:$message}}' >&2
+    exit "$status"
+}
+need_args() { (( $# >= $1 + 1 )) || fail usage 'Missing argument; see mux --help' 2; }
+valid_name() {
+    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && ! $1 =~ ^[pt]_[0-9a-f]{12}_[0-9]+$ ]] ||
+        fail usage 'Names must contain only letters, digits, dots, underscores, or hyphens' 2
+}
+uint() { [[ $1 =~ ^[0-9]+$ && ${#1} -le 9 ]] || fail usage 'Expected a nonnegative integer (at most 9 digits)' 2; }
+positive() { uint "$1"; (( 10#$1 > 0 )) || fail usage 'Expected a positive integer' 2; }
+
+(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )) || {
+    printf 'mux requires Bash >= 4.4\n' >&2; exit 1;
+}
+case ${1-} in -h|--help|help|'') usage; exit ;; --version) printf '%s\n' "$VERSION"; exit ;; esac
+for dep in tmux jq perl flock; do
+    command -v "$dep" >/dev/null || { printf 'mux: missing dependency: %s\n' "$dep" >&2; exit 1; }
+done
+
+if ! command -v sha256sum >/dev/null && ! command -v shasum >/dev/null; then
+    fail dependency 'Install sha256sum (coreutils) or shasum'
+fi
+
+TMUX_ARGS=() SESSION_NAME='' EXPLICIT_SOCKET=0
+while (( $# )); do
+    case $1 in
+        --socket-name|-L) need_args 2 "$@"; (( !EXPLICIT_SOCKET )) || fail usage 'Select only one socket' 2; TMUX_ARGS+=(-L "$2"); EXPLICIT_SOCKET=1; shift 2 ;;
+        --socket|-S) need_args 2 "$@"; (( !EXPLICIT_SOCKET )) || fail usage 'Select only one socket' 2; TMUX_ARGS+=(-S "$2"); EXPLICIT_SOCKET=1; shift 2 ;;
+        --session) need_args 2 "$@"; SESSION_NAME=$2; shift 2 ;;
+        --help|-h) usage; exit ;;
+        --) shift; break ;;
+        -*) fail usage "Unknown global option: $1" 2 ;;
+        *) break ;;
+    esac
+done
+(( $# )) || fail usage 'A command is required' 2
+COMMAND=$1; shift
+case $COMMAND in list|tab|pane|send|keys|read|path|wait|screen|focus) : ;; *) fail usage "Unknown command: $COMMAND" 2 ;; esac
+raw_tm() (
+    if [[ -n ${CONTROL_FD-} ]]; then exec {CONTROL_FD}>&-; fi
+    if [[ -n ${INPUT_FD-} ]]; then exec {INPUT_FD}>&-; fi
+    exec tmux "${TMUX_ARGS[@]}" "$@"
+)
+STATE=${MUX_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/mux}
+mkdir -p -- "$STATE/panes" "$STATE/tmp"
+STATE=$(cd -- "$STATE" && pwd -P)
+chmod 700 -- "$STATE" "$STATE/panes" "$STATE/tmp"
+SELF=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && printf '%s/%s' "$PWD" "$(basename -- "${BASH_SOURCE[0]}")")
+CREATED='' GATE='' BUFFER='' TEMPFILES=()
+FAILURE=$(mktemp "$STATE/tmp/failure.XXXXXXXX")
+TEMPFILES+=("$FAILURE")
+cleanup() {
+    local status=$?
+    trap - EXIT
+    [[ -z $BUFFER ]] || raw_tm delete-buffer -b "$BUFFER" 2>/dev/null || :
+    if (( status != 0 )); then
+        [[ -z $CREATED ]] || raw_tm kill-pane -t "$CREATED" 2>/dev/null || :
+        [[ -z $GATE ]] || rm -rf -- "$GATE"
+    fi
+    if (( ${#TEMPFILES[@]} )); then rm -f -- "${TEMPFILES[@]}"; fi
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+unexpected() {
+    local status=$1 line=$2
+    [[ -s $FAILURE ]] || fail internal "Unexpected failure at line $line (status $status)"
+    exit "$status"
+}
+trap 'unexpected "$?" "$LINENO"' ERR
+
+exec {CONTROL_FD}>"$STATE/control.lock"
+flock -x "$CONTROL_FD"
+unlock() { flock -u "$CONTROL_FD"; }
+tm() {
+    local out
+    if out=$(raw_tm "$@" 2>&1); then
+        [[ -z $out ]] || printf '%s\n' "$out"
+    else
+        fail tmux "$out"
+    fi
+}
+quiet_tm() { tm "$@" >/dev/null; }
+shell_quote() { local s=${1//\'/\'\\\'\'}; printf "'%s'" "$s"; }
+shell_command() {
+    local arg
+    printf 'exec '
+    for arg in "$@"; do shell_quote "$arg"; printf ' '; done
+}
+new_temp() { REPLY=$(mktemp "$STATE/tmp/read.XXXXXXXX"); TEMPFILES+=("$REPLY"); }
+
+SID='' SERVER='' SESSION_EXISTS=0
+connect() {
+    local sessions id info
+    sessions=$(raw_tm list-sessions -F '#{session_id}' 2>/dev/null) || sessions=
+    if [[ -n $SESSION_NAME ]]; then
+        if id=$(raw_tm display-message -p -t "=$SESSION_NAME:" '#{session_id}' 2>/dev/null) && [[ -n $id ]]; then
+            SID=$id
+        fi
+    elif [[ -n $sessions ]]; then
+        if (( ! EXPLICIT_SOCKET )) && [[ -n ${TMUX-} ]]; then
+            id="\$${TMUX##*,}"
+            if grep -Fxq -- "$id" <<<"$sessions"; then SID=$id; fi
+        fi
+        if [[ -z $SID ]]; then
+            [[ $sessions != *$'\n'* ]] || fail session_required 'Multiple sessions; select one with --session' 2
+            SID=$sessions
+        fi
+    fi
+    if [[ -n $SID ]]; then
+        SESSION_EXISTS=1
+        SESSION_NAME=$(tm display-message -p -t "$SID:" '#{session_name}')
+        info=$(tm display-message -p -t "$SID:" '#{socket_path}|#{pid}|#{start_time}')
+        if command -v sha256sum >/dev/null; then
+            SERVER=$(printf '%s' "$info" | sha256sum)
+        else
+            SERVER=$(printf '%s' "$info" | shasum -a 256)
+        fi
+        SERVER=${SERVER:0:12}
+    fi
+}
+
+declare -a TABS=() PANES=()
+declare -A TAB_NAMES=() PANE_NAMES=() PANE_TABS=()
+load_topology() {
+    local wid pid name windows panes
+    TABS=() PANES=() TAB_NAMES=() PANE_NAMES=() PANE_TABS=()
+    windows=$(tm list-windows -t "$SID" -F '#{window_id}')
+    panes=$(tm list-panes -s -t "$SID" -F '#{window_id} #{pane_id}')
+    while IFS= read -r wid; do
+        [[ -n $wid ]] || continue
+        TABS+=("$wid")
+        name=$(tm show-options -wqv -t "$wid" @mux_tab)
+        [[ -n $name ]] || name=$(tm display-message -p -t "$wid" '#{window_name}')
+        TAB_NAMES[$wid]=$name
+    done <<<"$windows"
+    while read -r wid pid; do
+        [[ -n $pid ]] || continue
+        PANES+=("$pid") PANE_TABS[$pid]=$wid
+        name=$(tm show-options -pqv -t "$pid" @mux_name)
+        PANE_NAMES[$pid]=${name:-p${pid#%}}
+    done <<<"$panes"
+}
+public_tab() { printf 't_%s_%s' "$SERVER" "${1#@}"; }
+public_pane() { printf 'p_%s_%s' "$SERVER" "${1#%}"; }
+resolve_tab() {
+    local target=$1 wid found=
+    for wid in "${TABS[@]}"; do
+        if [[ $target == "$(public_tab "$wid")" || $target == "${TAB_NAMES[$wid]}" ]]; then
+            [[ -z $found ]] || fail ambiguous "Ambiguous tab: $target"
+            found=$wid
+        fi
+    done
+    [[ -n $found ]] || fail not_found "No tab in this session: $target"
+    TAB=$found
+}
+resolve_pane() {
+    local target=$1 pid wid found=
+    for pid in "${PANES[@]}"; do
+        wid=${PANE_TABS[$pid]}
+        if [[ $target == "$(public_pane "$pid")" || $target == "${TAB_NAMES[$wid]}/${PANE_NAMES[$pid]}" ]]; then
+            [[ -z $found ]] || fail ambiguous "Ambiguous pane: $target"
+            found=$pid
+        fi
+    done
+    [[ -n $found ]] || fail not_found "No pane in this session: $target"
+    PANE=$found ID=$(public_pane "$found") DIR=$STATE/panes/$(public_pane "$found")
+}
+check_tab_name() {
+    local name=$1 except=${2-} wid
+    valid_name "$name"
+    for wid in "${TABS[@]}"; do
+        [[ $wid == "$except" || ${TAB_NAMES[$wid]} != "$name" ]] || fail name_taken "Tab name already exists: $name"
+    done
+}
+pane_name_used() {
+    local wid=$1 name=$2 except=${3-} pid
+    for pid in "${PANES[@]}"; do
+        if [[ $pid != "$except" && ${PANE_TABS[$pid]} == "$wid" && ${PANE_NAMES[$pid]} == "$name" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+check_pane_name() {
+    valid_name "$2"
+    if pane_name_used "$@"; then fail name_taken "Pane name already exists: $2"; fi
+}
+
+name_tab() {
+    local wid=$1 name=$2
+    quiet_tm set-option -w -t "$wid" @mux_tab "$name" \; \
+        set-option -w -t "$wid" automatic-rename off \; \
+        set-option -w -t "$wid" allow-rename off \; \
+        rename-window -t "$wid" "⚙ $name"
+}
+
+ensure_recording() {
+    local pipe owner cmd deadline wid alias
+    if [[ ${1-} == --read && -f $DIR/ready && -f $DIR/closed ]]; then return; fi
+    pipe=$(tm display-message -p -t "$PANE" '#{pane_pipe}')
+    owner=$(tm show-options -pqv -t "$PANE" @mux_journal)
+    if [[ $pipe == 1 ]]; then
+        [[ $owner == "$ID" && -f $DIR/ready && ! -f $DIR/closed ]] ||
+            fail pipe_busy 'This pane already has an output pipe; mux will not replace it'
+        return
+    fi
+    [[ ! -e $DIR/ready ]] || fail journal_interrupted 'The recorder stopped; existing output is still available by pane ID'
+    [[ $(tm display-message -p -t "$PANE" '#{pane_dead}') != 1 ]] ||
+        fail pane_exited 'The pane exited before recording began'
+    mkdir -p -- "$DIR"
+    : >"$DIR/raw"; : >"$DIR/text"
+    cmd=$(shell_command "$SELF" _record "$DIR")
+    cmd=${cmd//#/##}
+    quiet_tm pipe-pane -O -t "$PANE" "$cmd"
+    quiet_tm set-option -p -t "$PANE" @mux_journal "$ID"
+    deadline=$((SECONDS + 5))
+    until [[ -f $DIR/ready ]]; do
+        (( SECONDS < deadline )) || fail recorder_failed "Recorder did not start; check $DIR"
+        sleep 0.02
+    done
+    wid=$(tm display-message -p -t "$PANE" '#{window_id}')
+    alias=$(tm show-options -wqv -t "$wid" @mux_tab)
+    if [[ -z $alias ]]; then
+        alias=${TAB_NAMES[$wid]-}
+        [[ -n $alias ]] || alias=$(tm display-message -p -t "$wid" '#{window_name}')
+        quiet_tm set-option -w -t "$wid" @mux_tab "$alias"
+    fi
+}
+
+deliver() {
+    local commands result
+    printf -v commands '%s ' "$@"
+    result=$(tm if-shell -F -t "$PANE" "#{==:#{@mux_journal},$ID}" \
+        "$commands" 'display-message -p mux-target-changed')
+    [[ $result != mux-target-changed ]] ||
+        fail target_changed 'The target pane/server changed while waiting; input was not delivered'
+}
+
+snapshot() {
+    local file=$1 offset=$2 lines=$3 output=$4 raw=$5
+    perl - "$file" "$offset" "$lines" "$output" "$raw" 2>"$SNAPSHOT_ERROR" <<'PERL'
+use strict;
+use warnings;
+my ($path, $start, $lines, $out, $raw) = @ARGV;
+open my $in, "<", $path or die "open: $!"; binmode $in;
+my $end = -s $in;
+if (!$raw && $end) {
+    my $n = $end < 4 ? $end : 4;
+    seek $in, $end-$n, 0 or die "seek: $!";
+    read($in, my $last, $n);
+    if ($last =~ /([\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})$/) { $end -= length $1; }
+}
+die "Cursor exceeds journal size (journal was truncated)\n" if $start > $end;
+if ($start < 0) {
+    $start = $end;
+    if ($lines > 0 && $end > 0) {
+        seek $in, $end-1, 0; read($in, my $last, 1);
+        my $needed = $lines + ($last eq "\n" ? 1 : 0);
+        my $pos = $end;
+        OUTER: while ($pos > 0) {
+            my $n = $pos < 65536 ? $pos : 65536;
+            $pos -= $n; seek $in, $pos, 0; read($in, my $buf, $n);
+            for (my $i=length($buf)-1; $i>=0; $i--) {
+                if (substr($buf,$i,1) eq "\n" && --$needed == 0) { $start=$pos+$i+1; last OUTER; }
+            }
+            $start = 0;
+        }
+    }
+}
+open my $dest, ">", $out or die "output: $!"; binmode $dest;
+seek $in, $start, 0 or die "seek: $!";
+my $remaining = $end-$start;
+while ($remaining > 0) {
+    my $n = read($in, my $buf, $remaining < 65536 ? $remaining : 65536);
+    defined $n && $n > 0 or die "Journal changed during read\n";
+    print {$dest} $buf or die "write: $!";
+    $remaining -= $n;
+}
+close $dest or die "close: $!";
+print $end;
+PERL
+}
+parse_cursor() {
+    local cursor=$1 mode=$2
+    [[ $cursor =~ ^(p_[0-9a-f]{12}_[0-9]+):(text|raw):([0-9]+)$ ]] || fail cursor_invalid 'Invalid cursor' 2
+    [[ ${BASH_REMATCH[1]} == "$ID" && ${BASH_REMATCH[2]} == "$mode" ]] || fail cursor_invalid 'Cursor belongs to another pane or output format' 2
+    OFFSET=${BASH_REMATCH[3]}
+    [[ ${#OFFSET} -le 15 ]] || fail cursor_invalid 'Cursor offset is too large' 2
+    OFFSET=$((10#$OFFSET))
+}
+
+TARGET=${1-}
+ARCHIVE=0
+if [[ $COMMAND == read || $COMMAND == path || $COMMAND == wait ]]; then
+    if [[ $TARGET =~ ^p_[0-9a-f]{12}_[0-9]+$ && -f $STATE/panes/$TARGET/ready ]]; then
+        ID=$TARGET DIR=$STATE/panes/$TARGET ARCHIVE=1
+    fi
+fi
+if (( ! ARCHIVE )); then
+    connect
+    if (( ! SESSION_EXISTS )) && [[ ! ( $COMMAND == tab && ${1-} == new ) ]]; then
+        fail session_missing 'No matching session; use tab new or select --socket-name/--session'
+    fi
+    if (( SESSION_EXISTS )); then load_topology; fi
+fi
+
+case $COMMAND in
+    list)
+        (( $# == 0 )) || fail usage 'Usage: mux list' 2
+        new_temp; rows=$REPLY
+        for pid in "${PANES[@]}"; do
+            wid=${PANE_TABS[$pid]}
+            cwd=$(tm display-message -p -t "$pid" '#{pane_current_path}')
+            program=$(tm display-message -p -t "$pid" '#{pane_current_command}')
+            dead=$(tm display-message -p -t "$pid" '#{pane_dead}')
+            if [[ $dead == 1 ]]; then
+                saved_program=$(tm show-options -pqv -t "$pid" @mux_program)
+                program=${saved_program:-$program}
+            fi
+            if [[ -z $cwd ]]; then cwd=$(tm show-options -pqv -t "$pid" @mux_cwd); fi
+            active=$(tm display-message -p -t "$pid" '#{pane_active}')
+            jq -cn --arg tab "$(public_tab "$wid")" --arg tab_name "${TAB_NAMES[$wid]}" \
+                --arg pane "$(public_pane "$pid")" --arg name "${PANE_NAMES[$pid]}" \
+                --arg cwd "$cwd" --arg program "$program" --argjson exited "$dead" --argjson active "$active" \
+                '{tab:$tab,tab_name:$tab_name,pane:$pane,name:$name,target:($tab_name+"/"+$name),cwd:$cwd,program:$program,exited:($exited==1),active:($active==1)}' >>"$rows"
+        done
+        jq -cs --arg session "$SESSION_NAME" \
+            '{session:$session,tabs:(group_by(.tab)|map({id:.[0].tab,name:.[0].tab_name,panes:map(del(.tab,.tab_name))}))}' "$rows"
+        ;;
+    tab|pane)
+        need_args 1 "$@"; action=$1; shift
+        case $COMMAND/$action in
+            tab/new|pane/split)
+                need_args 1 "$@"; target=$1; shift
+                cwd=$PWD name='' direction='' agent=0 agent_task='' argv=()
+                if [[ $COMMAND == tab ]]; then
+                    check_tab_name "$target"; name=main
+                else
+                    resolve_pane "$target"; source_pane=$PANE; wid=${PANE_TABS[$PANE]}
+                    cwd=$(tm display-message -p -t "$PANE" '#{pane_current_path}')
+                    if [[ -z $cwd ]]; then cwd=$(tm show-options -pqv -t "$PANE" @mux_cwd); fi
+                    cwd=${cwd:-$PWD}
+                fi
+                while (( $# )); do
+                    case $1 in
+                        --cwd) need_args 2 "$@"; cwd=$2; shift 2 ;;
+                        --agent) need_args 2 "$@"; (( !agent )) || fail usage 'Specify --agent only once' 2; agent=1; agent_task=$2; shift 2 ;;
+                        --name) [[ $COMMAND == pane ]] || fail usage '--name is only for pane split' 2; need_args 2 "$@"; name=$2; valid_name "$name"; shift 2 ;;
+                        --right|--down) [[ $COMMAND == pane && -z $direction ]] || fail usage 'Specify one split direction' 2; direction=$1; shift ;;
+                        --) shift; argv=("$@"); break ;;
+                        *) fail usage "Unknown creation option: $1" 2 ;;
+                    esac
+                done
+                [[ -d $cwd ]] || fail usage "Not a directory: $cwd" 2
+                cwd=$(cd -- "$cwd" && pwd -P)
+                tmux_cwd=${cwd//#/##}
+                if [[ $COMMAND == pane ]]; then
+                    [[ -n $direction ]] || fail usage 'pane split requires --right or --down' 2
+                    [[ -z $name ]] || check_pane_name "$wid" "$name"
+                fi
+                if (( agent )); then
+                    [[ -n $agent_task ]] || fail usage '--agent requires a nonempty task' 2
+                    (( ! ${#argv[@]} )) || fail usage '--agent cannot be combined with an explicit program' 2
+                    agent_program=$(command -v pi) || fail dependency 'Interactive agent executable is not installed'
+                    agent_name=$target
+                    [[ $COMMAND != pane || -z $name ]] || agent_name="${TAB_NAMES[$wid]}/$name"
+                    argv=("$agent_program" --thinking high --name "$agent_name" "$agent_task")
+                fi
+                if (( ! ${#argv[@]} )); then
+                    shell=${SHELL:-/bin/sh}
+                    default_command=
+                    if (( SESSION_EXISTS )); then
+                        shell=$(tm show-options -Av -t "$SID" default-shell)
+                        default_command=$(tm show-options -Av -t "$SID" default-command)
+                    fi
+                    if [[ -n $default_command ]]; then argv=("$shell" -lc "$default_command"); else argv=("$shell" -l); fi
+                fi
+                GATE=$(mktemp -d "$STATE/tmp/launch.XXXXXXXX")
+                cmd=$(shell_command "$SELF" _launch "$GATE" "${argv[@]}")
+                if [[ $COMMAND == tab ]]; then
+                    if (( SESSION_EXISTS )); then
+                        result=$(tm new-window -d -P -F '#{window_id} #{pane_id}' -t "$SID:" -n "⚙ $target" -c "$tmux_cwd" "$cmd")
+                    else
+                        SESSION_NAME=${SESSION_NAME:-mux}
+                        valid_name "$SESSION_NAME"
+                        result=$(tm new-session -d -P -F '#{window_id} #{pane_id}' -s "$SESSION_NAME" -n "⚙ $target" -c "$tmux_cwd" "$cmd")
+                        connect
+                    fi
+                    read -r wid PANE <<<"$result"
+                    CREATED=$PANE
+                    name_tab "$wid" "$target"
+                else
+                    split_flag=-v; [[ $direction != --right ]] || split_flag=-h
+                    PANE=$(tm split-window -d "$split_flag" -P -F '#{pane_id}' -t "$source_pane" -c "$tmux_cwd" "$cmd")
+                    CREATED=$PANE
+                    if [[ -z $name ]]; then
+                        base=p${PANE#%} name=p${PANE#%} suffix=2
+                        while pane_name_used "$wid" "$name"; do
+                            name=$base-$suffix; suffix=$((suffix + 1))
+                        done
+                    fi
+                fi
+                ID=$(public_pane "$PANE") DIR=$STATE/panes/$(public_pane "$PANE")
+                quiet_tm set-option -p -t "$PANE" @mux_name "$name"
+                quiet_tm set-option -p -t "$PANE" @mux_cwd "$cwd"
+                quiet_tm set-option -p -t "$PANE" @mux_program "${argv[0]}"
+                # Journals retain output; dead panes must not retain recycled PTY names.
+                # Override inherited settings before releasing the launch gate.
+                quiet_tm set-option -p -t "$PANE" remain-on-exit off
+                ensure_recording
+                : >"$GATE/go"
+                CREATED='' GATE=''
+                tab_name=${TAB_NAMES[$wid]-$target}
+                jq -cn --arg tab "$(public_tab "$wid")" --arg pane "$ID" --arg target "$tab_name/$name" '{tab:$tab,pane:$pane,target:$target}'
+                ;;
+            tab/rename|tab/close)
+                need_args 1 "$@"; resolve_tab "$1"
+                if [[ $action == rename ]]; then
+                    (( $# == 2 )) || fail usage 'Usage: mux tab rename TAB NAME' 2
+                    check_tab_name "$2" "$TAB"
+                    name_tab "$TAB" "$2"
+                else
+                    (( $# == 1 )) || fail usage 'Usage: mux tab close TAB' 2
+                    quiet_tm kill-window -t "$TAB"
+                fi
+                jq -cn --arg tab "$(public_tab "$TAB")" '{tab:$tab}'
+                ;;
+            pane/rename|pane/close|pane/adopt|pane/resize|pane/zoom)
+                need_args 1 "$@"; resolve_pane "$1"; shift
+                case $action in
+                    rename)
+                        (( $# == 1 )) || fail usage 'Usage: mux pane rename PANE NAME' 2
+                        check_pane_name "${PANE_TABS[$PANE]}" "$1" "$PANE"
+                        quiet_tm set-option -p -t "$PANE" @mux_name "$1"
+                        ;;
+                    close)
+                        (( $# == 0 )) || fail usage 'Usage: mux pane close PANE' 2
+                        quiet_tm kill-pane -t "$PANE"
+                        ;;
+                    adopt)
+                        if (( $# )); then
+                            [[ $# == 2 && $1 == --name ]] || fail usage 'Usage: mux pane adopt PANE [--name NAME]' 2
+                            check_pane_name "${PANE_TABS[$PANE]}" "$2" "$PANE"
+                        fi
+                        ensure_recording
+                        if (( $# )); then quiet_tm set-option -p -t "$PANE" @mux_name "$2"; fi
+                        ;;
+                    resize)
+                        resize_args=()
+                        while (( $# )); do
+                            need_args 2 "$@"; positive "$2"
+                            case $1 in --width) resize_args+=(-x "$((10#$2))") ;; --height) resize_args+=(-y "$((10#$2))") ;; *) fail usage "Unknown resize option: $1" 2 ;; esac
+                            shift 2
+                        done
+                        (( ${#resize_args[@]} )) || fail usage 'resize requires --width or --height' 2
+                        quiet_tm resize-pane -t "$PANE" "${resize_args[@]}"
+                        ;;
+                    zoom)
+                        [[ $# == 1 && ( $1 == --on || $1 == --off ) ]] || fail usage 'zoom requires --on or --off' 2
+                        zoomed=$(tm display-message -p -t "$PANE" '#{window_zoomed_flag}')
+                        if [[ $1 == --on ]]; then
+                            active_pane=$(tm display-message -p -t "${PANE_TABS[$PANE]}" '#{pane_id}')
+                            if [[ $zoomed == 1 && $active_pane != "$PANE" ]]; then
+                                quiet_tm resize-pane -Z -t "$PANE" \; resize-pane -Z -t "$PANE"
+                            elif [[ $zoomed == 0 ]]; then quiet_tm resize-pane -Z -t "$PANE"; fi
+                        elif [[ $zoomed == 1 ]]; then quiet_tm resize-pane -Z -t "$PANE"; fi
+                        ;;
+                esac
+                jq -cn --arg pane "$ID" '{pane:$pane}'
+                ;;
+            *) fail usage "Unknown command: $COMMAND $action" 2 ;;
+        esac
+        ;;
+    send|keys)
+        need_args 1 "$@"; resolve_pane "$1"; shift
+        if [[ $COMMAND == send ]]; then
+            enter=0 stdin=0 text_set=0 text=
+            while (( $# )); do
+                case $1 in
+                    --enter) enter=1; shift ;;
+                    --stdin) stdin=1; shift ;;
+                    --) shift; [[ $# == 1 && $text_set == 0 ]] || fail usage 'send accepts exactly one text argument' 2; text=$1; text_set=1; shift ;;
+                    -*) fail usage "Unknown send option: $1 (use -- before text starting with -)" 2 ;;
+                    *) (( text_set == 0 )) || fail usage 'send accepts exactly one text argument' 2; text=$1; text_set=1; shift ;;
+                esac
+            done
+            (( stdin + text_set == 1 )) || fail usage 'Supply either one text argument or --stdin' 2
+        else
+            (( $# )) || fail usage 'keys requires at least one key' 2
+            mapped=()
+            for key in "$@"; do
+                original=$key
+                key=${key,,} prefix=''
+                while [[ $key == *+* ]]; do
+                    mod=${key%%+*}; key=${key#*+}
+                    case $mod in ctrl|control) prefix+=C- ;; alt|meta) prefix+=M- ;; shift) prefix+=S- ;; *) fail usage "Unknown key modifier: $mod" 2 ;; esac
+                done
+                case $key in
+                    enter|return) key=Enter ;; escape|esc) key=Escape ;; tab) key=Tab ;;
+                    space) key=Space ;; backspace) key=BSpace ;; delete) key=DC ;; insert) key=IC ;;
+                    up|down|left|right|home|end) key=${key^} ;;
+                    pageup) key=PPage ;; pagedown) key=NPage ;;
+                    [a-z0-9]) : ;;
+                    f[1-9]|f1[0-9]|f2[0-4]) key=${key^^} ;;
+                    *) fail usage "Unknown key: $key; use send for literal punctuation" 2 ;;
+                esac
+                if [[ -z $prefix && $original == [A-Z] ]]; then key=$original; fi
+                mapped+=("$prefix$key")
+            done
+        fi
+        [[ $(tm display-message -p -t "$PANE" '#{pane_dead}') != 1 ]] || fail pane_exited 'Cannot send input to an exited pane'
+        ensure_recording
+        exec {INPUT_FD}>"$DIR/input.lock"; unlock
+        if [[ $COMMAND == send ]]; then
+            new_temp; input=$REPLY
+            if (( stdin )); then cat >"$input"; else printf '%s' "$text" >"$input"; fi
+        fi
+        flock -x "$INPUT_FD"
+        if [[ $COMMAND == send ]]; then
+            if [[ -s $input ]]; then
+                BUFFER=mux-$ID-$$
+                paste=(-d -p -r -b "$BUFFER" -t "$PANE")
+                if raw_tm list-commands | grep -E '^paste-buffer .*\[[^]]*S' >/dev/null; then paste+=(-S); fi
+                delivery=(load-buffer -b "$BUFFER" - \; paste-buffer "${paste[@]}")
+                (( !enter )) || delivery+=(\; send-keys -t "$PANE" Enter)
+                deliver "${delivery[@]}" <"$input"
+                BUFFER=
+            elif (( enter )); then
+                deliver send-keys -t "$PANE" Enter
+            fi
+        else
+            deliver send-keys -t "$PANE" "${mapped[@]}"
+        fi
+        jq -cn --arg pane "$ID" '{pane:$pane}'
+        ;;
+    read|path|wait)
+        need_args 1 "$@"; target=$1; shift
+        lines=100 follow=0 json=0 raw=0 since='' match='' timeout=30
+        while (( $# )); do
+            case $1 in
+                -n|--lines) [[ $COMMAND == read ]] || fail usage '-n is only for read' 2; need_args 2 "$@"; uint "$2"; lines=$((10#$2)); shift 2 ;;
+                -f|--follow) [[ $COMMAND == read ]] || fail usage '-f is only for read' 2; follow=1; shift ;;
+                --json) [[ $COMMAND == read ]] || fail usage '--json is only for read' 2; json=1; shift ;;
+                --raw) [[ $COMMAND != wait ]] || fail usage 'wait searches text, not raw bytes' 2; raw=1; shift ;;
+                --since) [[ $COMMAND != path ]] || fail usage '--since is not for path' 2; need_args 2 "$@"; since=$2; shift 2 ;;
+                --match) [[ $COMMAND == wait ]] || fail usage '--match is only for wait' 2; need_args 2 "$@"; match=$2; shift 2 ;;
+                --timeout) [[ $COMMAND == wait ]] || fail usage '--timeout is only for wait' 2; need_args 2 "$@"; timeout=${2%s}; positive "$timeout"; timeout=$((10#$timeout)); shift 2 ;;
+                *) fail usage "Unknown $COMMAND option: $1" 2 ;;
+            esac
+        done
+        (( !follow || !json )) || fail usage '--follow and --json cannot be combined; use cursors for polling' 2
+        (( !raw || !json )) || fail usage 'Raw bytes cannot be represented as JSON text' 2
+        [[ $COMMAND != wait || -n $match ]] || fail usage 'wait requires nonempty --match TEXT' 2
+        if (( ! ARCHIVE )); then resolve_pane "$target"; ensure_recording --read; fi
+        mode=text; (( !raw )) || mode=raw
+        file=$DIR/$mode OFFSET=-1
+        [[ -z $since ]] || parse_cursor "$since" "$mode"
+        unlock
+        if [[ $COMMAND == path ]]; then printf '%s\n' "$file"; exit; fi
+        new_temp; output=$REPLY
+        new_temp; SNAPSHOT_ERROR=$REPLY
+        if [[ $COMMAND == wait ]]; then
+            [[ $match != *$'\n'* ]] || fail usage 'wait matches a substring on one line' 2
+            (( OFFSET >= 0 )) || OFFSET=0
+            deadline=$((SECONDS + timeout))
+            while :; do
+                closed=0; [[ ! -f $DIR/closed ]] || closed=1
+                end=$(snapshot "$file" "$OFFSET" 0 "$output" 0) || fail cursor_invalid 'Cannot read this cursor (journal may have been truncated)' 2
+                if grep -Fq -- "$match" "$output"; then
+                    jq -cn --arg pane "$ID" --arg cursor "$ID:text:$end" '{pane:$pane,matched:true,cursor:$cursor}'
+                    exit
+                fi
+                (( !closed )) || fail pane_exited 'Pane output ended before the requested text appeared'
+                (( SECONDS < deadline )) || fail timeout "No matching output within ${timeout}s; input was not retried and the pane was not stopped" 3
+                sleep 0.1
+            done
+        fi
+        end=$(snapshot "$file" "$OFFSET" "$lines" "$output" "$raw") || fail cursor_invalid 'Cannot read this cursor (journal may have been truncated)' 2
+        if (( json )); then
+            jq -cn --arg pane "$ID" --rawfile text "$output" --arg cursor "$ID:$mode:$end" '{pane:$pane,text:$text,cursor:$cursor}'
+        else cat -- "$output"; fi
+        if (( follow )); then
+            while :; do
+                OFFSET=$end
+                end=$(snapshot "$file" "$OFFSET" 0 "$output" "$raw") || fail journal_changed 'Journal was truncated while following'
+                cat -- "$output"
+                if [[ -f $DIR/closed ]]; then
+                    end=$(snapshot "$file" "$end" 0 "$output" "$raw") || fail journal_changed 'Journal changed'
+                    cat -- "$output"; break
+                fi
+                sleep 0.1
+            done
+        fi
+        ;;
+    screen)
+        need_args 1 "$@"; resolve_pane "$1"; shift
+        ansi=0 json=0 lines=''
+        while (( $# )); do
+            case $1 in
+                -n|--lines) need_args 2 "$@"; uint "$2"; lines=$((10#$2)); shift 2 ;;
+                --ansi) ansi=1; shift ;;
+                --json) json=1; shift ;;
+                *) fail usage "Unknown screen option: $1" 2 ;;
+            esac
+        done
+        capture=(-p -t "$PANE"); (( !ansi )) || capture+=(-e)
+        [[ -z $lines ]] || capture+=(-S "-$lines")
+        unlock
+        new_temp; output=$REPLY
+        new_temp; errors=$REPLY
+        if ! raw_tm capture-pane "${capture[@]}" >"$output" 2>"$errors"; then fail tmux "$(<"$errors")"; fi
+        if [[ -n $lines ]]; then
+            new_temp; limited=$REPLY
+            tail -n "$lines" -- "$output" >"$limited"
+            output=$limited
+        fi
+        if (( json )); then
+            jq -cn --arg pane "$ID" --rawfile text "$output" '{pane:$pane,text:$text}'
+        else cat -- "$output"; fi
+        ;;
+    focus)
+        (( $# == 1 )) || fail usage 'Usage: mux focus TAB_OR_PANE' 2
+        if [[ $1 == */* || $1 =~ ^p_[0-9a-f]{12}_[0-9]+$ ]]; then
+            resolve_pane "$1"; quiet_tm select-window -t "${PANE_TABS[$PANE]}" \; select-pane -t "$PANE"
+            jq -cn --arg pane "$ID" '{pane:$pane}'
+        else
+            resolve_tab "$1"; quiet_tm select-window -t "$TAB"
+            jq -cn --arg tab "$(public_tab "$TAB")" '{tab:$tab}'
+        fi
+        ;;
+    *) fail usage "Unknown command: $COMMAND" 2 ;;
+esac

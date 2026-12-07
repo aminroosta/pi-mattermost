@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+session=pi-mattermost
+application=/opt/pi-mattermost
+
+if [[ "${1:-}" == provider ]]; then
+  for provider in openai-codex anthropic; do
+    if pi auth check --provider "$provider" >/dev/null 2>&1; then
+      printf '%s\n' "$provider"
+      break
+    fi
+  done
+  exit 0
+fi
+
+[[ "${1:-}" == panes ]] && [[ "${2:-}" == openai-codex || "${2:-}" == anthropic ]] || exit 2
+provider=$2
+mx() { mux --session "$session" "$@"; }
+
+mapfile -t roster < "$application/bots.txt"
+for display in "${roster[@]}"; do
+  name=${display,,}
+  command=(pi --models "$provider/*" --session-id "$name" --name "$display"
+    --append-system-prompt "$application/SYSTEM.md" --append-system-prompt "You are $display.")
+  if ! tmux has-session -t "=$session" 2>/dev/null; then
+    mx tab new agents --cwd /workspace -- "${command[@]}" >/dev/null
+    mx pane rename agents/main "$name" >/dev/null
+  else
+    panes=$(mx list | jq -r '.tabs[] | select(.name == "agents") | .panes[] | select(.exited == false) | .target')
+    if grep -Fxq "agents/$name" <<< "$panes"; then continue; fi
+    if [[ -z "$panes" ]]; then
+      mx tab new agents --cwd /workspace -- "${command[@]}" >/dev/null
+      mx pane rename agents/main "$name" >/dev/null
+    else
+      mx pane split "${panes%%$'\n'*}" --right --name "$name" --cwd /workspace -- "${command[@]}" >/dev/null
+    fi
+  fi
+  tmux select-layout -t "$session:⚙ agents" tiled >/dev/null
+done
