@@ -16,9 +16,11 @@ COPY pi/mux pi/mattermost /usr/local/bin/
 COPY pi/tmux.conf /home/node/.tmux.conf
 COPY SYSTEM.md pi/agent pi/bots.mjs pi/bots.txt pi/cli.ts pi/client.ts pi/launch pi/mattermost.ts pi/settings.json /opt/pi-mattermost/
 COPY pi/avatars/ /opt/pi-mattermost/avatars/
+# Compose mounts the skills at runtime; keep surf pointing at that copy.
 RUN install -d -o node -g node -m 0700 /var/lib/pi-mattermost /var/lib/pi-mattermost/pi \
     && install -o node -g node -m 0600 /opt/pi-mattermost/settings.json /var/lib/pi-mattermost/pi/settings.json \
-    && install -d -o node -g node /workspace
+    && install -d -o node -g node /workspace \
+    && ln -s /var/lib/pi-mattermost/pi/skills/surf/scripts/surf /usr/local/bin/surf
 
 USER node
 WORKDIR /workspace

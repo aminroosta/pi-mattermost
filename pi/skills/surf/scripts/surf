@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+has_help_flag() {
+  local arg
+  for arg in "$@"; do
+    [[ "$arg" == --help || "$arg" == -h ]] && return 0
+  done
+  return 1
+}
+
+browser_session_from_args() {
+  while (($#)); do
+    case "$1" in
+      -s=browser|--session=browser|--s=browser)
+        printf '%s\n' browser
+        return 0
+        ;;
+      -s=canary|--session=canary|--s=canary)
+        printf '%s\n' canary
+        return 0
+        ;;
+      -s|--session|--s)
+        if [[ "${2-}" == browser || "${2-}" == canary ]]; then
+          printf '%s\n' "$2"
+          return 0
+        fi
+        ;;
+    esac
+    shift
+  done
+  return 1
+}
+
+browser_attached() {
+  local session=$1
+  playwright-core cli --json list 2>/dev/null | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const name = process.argv[1];
+const browser = (data.browsers || []).find((browser) => browser.name === name);
+process.exit(browser?.status === "open" && browser?.attached ? 0 : 1);
+' "$session" 2>/dev/null
+}
+
+devtools_ws_endpoint() {
+  local port_file port path
+
+  if [[ -n "${PI_BROWSER_WS_ENDPOINT:-}" ]]; then
+    printf '%s\n' "$PI_BROWSER_WS_ENDPOINT"
+    return 0
+  fi
+
+  port_file="$PI_BROWSER_USER_DATA_DIR/DevToolsActivePort"
+  if [[ ! -f "$port_file" ]]; then
+    printf 'Browser remote debugging is not active: %s was not found.\n' "$port_file" >&2
+    printf 'Enable remote debugging for this profile, or set PI_BROWSER_WS_ENDPOINT.\n' >&2
+    return 1
+  fi
+
+  {
+    IFS= read -r port
+    IFS= read -r path || [[ -n "$path" ]]
+  } <"$port_file"
+  if [[ ! "$port" =~ ^[0-9]+$ || "$path" != /* ]]; then
+    printf 'Invalid DevToolsActivePort file: %s\n' "$port_file" >&2
+    return 1
+  fi
+
+  printf 'ws://127.0.0.1:%s%s\n' "$port" "$path"
+}
+
+browser_cdp_target() {
+  if [[ -n "${PI_BROWSER_WS_ENDPOINT:-}" || -n "${PI_BROWSER_USER_DATA_DIR:-}" ]]; then
+    devtools_ws_endpoint
+    return
+  fi
+  printf '%s\n' http://127.0.0.1:9222
+}
+
+ensure_browser_session() {
+  local session=$1
+  local cdp_target output
+
+  browser_attached "$session" && return 0
+  playwright-core cli "-s=$session" close >/dev/null 2>&1 || true
+  cdp_target=$(browser_cdp_target) || return 1
+
+  if ! output=$(playwright-core cli "-s=$session" attach "--cdp=$cdp_target" 2>&1); then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+}
+
+if has_help_flag "$@"; then
+  set +e
+  playwright-core cli "$@" | sed 's/playwright-cli/surf/g'
+  status=${PIPESTATUS[0]}
+  set -e
+  exit "$status"
+fi
+
+# Only rewrite the code argument of the first command, not another command's text.
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -s|--session|--s)
+      i=$((i + 1))
+      ;;
+    -*) ;;
+    *)
+      if [[ "${args[i]}" == run-code && "${args[i+1]-}" == - ]]; then
+        code=
+        # read preserves quotes, backslashes, and trailing newlines through EOF.
+        IFS= read -r -d '' code || true
+        if [[ -z "${code//[[:space:]]/}" ]]; then
+          printf 'No JavaScript was provided on stdin. Use run-code - with a function expression.\n' >&2
+          exit 1
+        fi
+        args[i+1]="$code"
+        set -- "${args[@]}"
+      fi
+      break
+      ;;
+  esac
+done
+
+if session=$(browser_session_from_args "$@"); then
+  ensure_browser_session "$session"
+fi
+
+exec playwright-core cli "$@"
