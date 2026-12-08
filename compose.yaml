@@ -55,6 +55,8 @@ services:
       dockerfile: pi/Dockerfile
     init: true
     shm_size: 256mb
+    ports:
+      - "127.0.0.1:28760-28769:28760-28769"
     environment:
       MATTERMOST_URL: http://mattermost:8065
       PI_CODING_AGENT_DIR: /var/lib/pi-mattermost/pi

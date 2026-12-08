@@ -32,6 +32,8 @@ Reply in the same thread, using the channel ID and root_id from the header.
 
 The user only see's what's on Mattermost.
 
+For host previews, bind to `0.0.0.0` on a free port in `28760–28769` and share `http://127.0.0.1:<port>`.
+
 ## Memory
 
 Mattermost is your long-term memory. Your session may reset; the thread is the record of the work.
