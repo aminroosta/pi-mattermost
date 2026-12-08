@@ -14,8 +14,9 @@ folder=$(cd -- "$project" 2>/dev/null && pwd -P) || fail "Folder not found: $pro
 [[ "$folder" != / && "$home/" != "$folder/"* ]] || fail 'Choose a project folder rather than your home directory or a folder that contains it.'
 [[ ! -S "$folder/docker.sock" ]] || fail "Choose another folder. $folder contains a Docker socket."
 name=${folder##*/}
+name=${name#.}
 [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{1,63}$ ]] ||
-  fail "Choose a folder name like storefront: 2–64 lowercase letters, digits, dashes, or underscores. Got: $folder"
+  fail "Cannot use '$name' as a channel name for $folder. Use 2–64 lowercase letters, digits, dashes, or underscores, starting with a letter or digit."
 [[ "$name" != town-square ]] || fail 'Choose another folder name. Mattermost reserves town-square.'
 mount=/workspace/$name
 
