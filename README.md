@@ -25,7 +25,7 @@ The agents use OpenAI by default. If you use Anthropic, [change the bot models](
 
 - Open the channel link and send `@newton Say hi!`
 - When Newton answers in the thread, you’re ready.
-- Continue replying in the thread without tagging Newton again.
+- Untagged replies go to the agent or agents you most recently tagged in that thread. Tag a different agent to switch.
 
 ## Everyday commands
 

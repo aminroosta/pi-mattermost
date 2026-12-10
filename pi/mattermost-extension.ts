@@ -71,8 +71,9 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function shouldReceive(post: Post, channel: Channel) {
+    const me = username.toLowerCase();
     const names = mentionedNames(post.message);
-    if (names.includes(username.toLowerCase())) return true;
+    if (names.includes(me)) return true;
     if (channel.type !== "D" && !post.root_id) return false;
     if (names.length) {
       const addressed = await client!.api<Account[]>("POST", "/users/usernames", names);
@@ -81,8 +82,24 @@ export default function (pi: ExtensionAPI) {
     const sender = await client!.api<Account>("GET", `/users/${post.user_id}`);
     if (sender.is_bot) return false;
     if (channel.type === "D") return true;
-    const root = await client!.api<Post>("GET", `/posts/${post.root_id}`);
-    return !root.delete_at && mentionedNames(root.message).includes(username.toLowerCase());
+    const { posts } = await client!.api<Posts>("GET", `/posts/${post.root_id}/thread`);
+    const root = posts[post.root_id];
+    if (!root || root.delete_at) return false;
+
+    // On reconnect, the thread can already contain replies newer than this post.
+    const history = Object.values(posts)
+      .filter((entry) => entry.user_id === post.user_id && !entry.delete_at &&
+        !entry.type?.startsWith("system_") && (entry.create_at < post.create_at ||
+          (entry.create_at === post.create_at && (entry.id === root.id || entry.id < post.id))))
+      .sort((a, b) => b.create_at - a.create_at || b.id.localeCompare(a.id))
+      .map((entry) => mentionedNames(entry.message));
+    const previousNames = [...new Set(history.flat())];
+    if (!previousNames.length) return false;
+
+    const accounts = await client!.api<Account[]>("POST", "/users/usernames", previousNames);
+    const bots = new Set(accounts.filter((account) => account.is_bot).map((account) => account.username.toLowerCase()));
+    const lastTags = history.find((names) => names.some((name) => bots.has(name)));
+    return lastTags?.includes(me) ?? false;
   }
 
   function remember(post: Post) {
