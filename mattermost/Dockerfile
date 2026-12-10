@@ -1,8 +1,9 @@
-ARG MATTERMOST_IMAGE=mattermost/mattermost-team-edition:12.1.0
-FROM ${MATTERMOST_IMAGE} AS upstream
+ARG MATTERMOST_IMAGE=docker.io/mattermost/mattermost-team-edition:12.1.0
+ARG MATTERMOST_PLATFORM=linux/amd64
+FROM --platform=${MATTERMOST_PLATFORM} ${MATTERMOST_IMAGE} AS upstream
 
 # Keep the upstream runtime unchanged; patch only the web client entry point.
-FROM --platform=$BUILDPLATFORM alpine:3.22 AS theme
+FROM docker.io/library/alpine:3.22 AS theme
 WORKDIR /out
 COPY --from=upstream /mattermost/client/root.html .
 COPY theme/ theme/
@@ -13,5 +14,5 @@ RUN set -eu; \
     mv theme "$assets"; \
     sed -i "s|</head>|<link rel=\"stylesheet\" href=\"/static/$assets/slack.css\"></head>|" root.html
 
-FROM upstream
+FROM --platform=${MATTERMOST_PLATFORM} upstream
 COPY --from=theme /out/ /mattermost/client/

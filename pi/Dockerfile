@@ -8,9 +8,10 @@ RUN apt-get update \
         sudo tmux unzip util-linux xauth xvfb \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
-    && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.7.0 playwright-core@1.65.2 \
     && printf '%s\n' 'node ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/node \
     && chmod 0440 /etc/sudoers.d/node
+
+RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest playwright-core@latest
 
 ENV PI_PLAYWRIGHT_CORE=/usr/local/lib/node_modules/playwright-core
 
