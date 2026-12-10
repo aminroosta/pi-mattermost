@@ -34,7 +34,7 @@ up:
 	fi; \
 	up_cmd="$${value}make up$$reset"; \
 	printf '%bStarting Mattermost…%b\n' "$$accent" "$$reset"; \
-	$(DC) --progress quiet up -d --build --wait --wait-timeout 300; \
+	bash scripts/compose-up.sh stack $(DC); \
 	url="http://$$($(DC) port mattermost 8065)"; \
 	plan=$$($(PLAN_BOTS)); \
 	if [[ "$$plan" == needs-admin ]]; then \
@@ -112,7 +112,7 @@ reset:
 	if [[ -e compose.override.yml ]] || { [[ -e compose.override.yaml ]] && ! grep -q '"PI_MATTERMOST_TEAM_ID"[[:space:]]*:' compose.override.yaml; }; then \
 	  echo 'Move your custom Compose override aside before resetting.' >&2; exit 1; \
 	fi; \
-	echo 'This deletes local accounts, chats, sign-ins, sessions, and project links. Your project files stay on disk.'; \
+	echo 'This deletes local accounts, chats, sign-ins, sessions, project links, and nested Docker data. Your project files stay on disk.'; \
 	read -r -p 'Type reset to erase local data: ' answer; \
 	if [[ "$$answer" != reset ]]; then echo 'Reset cancelled.'; exit 0; fi; \
 	$(DC) --progress quiet -f compose.yaml down --volumes; \

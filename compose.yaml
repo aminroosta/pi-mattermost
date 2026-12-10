@@ -49,20 +49,57 @@ services:
       start_period: 60s
       retries: 20
 
+  dind-socket-init:
+    image: docker:29.10.1-cli
+    network_mode: none
+    entrypoint: ["sh", "-ec", "chown 1000:1000 /dind && chmod 0700 /dind"]
+    volumes:
+      - dind-socket:/dind
+
+  dind:
+    image: docker:29.10.1-dind-rootless
+    privileged: true
+    # Passing dockerd explicitly avoids the image's default TCP listener.
+    command: ["dockerd", "--host=unix:///dind/docker.sock"]
+    depends_on:
+      dind-socket-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "docker", "--host=unix:///dind/docker.sock", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+    ports:
+      - "127.0.0.1:28769:28769"
+    volumes:
+      - dind-socket:/dind
+      - dind-data:/home/rootless/.local/share/docker
+    networks: [docker]
+
   agents:
     build:
       context: .
       dockerfile: pi/Dockerfile
     init: true
     shm_size: 256mb
+    depends_on:
+      dind:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "docker", "version", "--format", "{{.Server.Version}}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     ports:
-      - "127.0.0.1:28760-28769:28760-28769"
+      - "127.0.0.1:28760-28768:28760-28768"
     environment:
+      DOCKER_HOST: unix:///dind/docker.sock
       MATTERMOST_URL: http://mattermost:8065
       PI_CODING_AGENT_DIR: /var/lib/pi-mattermost/pi
       PI_SKIP_VERSION_CHECK: "1"
     volumes:
       - agents:/var/lib/pi-mattermost
+      - dind-socket:/dind
       - type: bind
         source: ./pi/extensions
         target: /var/lib/pi-mattermost/pi/extensions
@@ -75,15 +112,18 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    networks: [chat]
+    networks: [chat, docker]
 
 networks:
   database:
     internal: true
   chat:
+  docker:
 
 volumes:
   postgres:
   mattermost-config:
   mattermost-data:
   agents:
+  dind-socket:
+  dind-data:

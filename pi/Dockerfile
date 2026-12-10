@@ -1,3 +1,5 @@
+FROM docker:29.10.1-cli AS docker-cli
+
 FROM node:24-trixie-slim
 
 RUN apt-get update \
@@ -23,6 +25,9 @@ RUN install -d -o node -g node -m 0700 /var/lib/pi-mattermost /var/lib/pi-matter
     && install -o node -g node -m 0600 /opt/pi-mattermost/settings.json /var/lib/pi-mattermost/pi/settings.json \
     && install -d -o node -g node /workspace \
     && ln -s /var/lib/pi-mattermost/pi/skills/surf/scripts/surf /usr/local/bin/surf
+
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 
 USER node
 WORKDIR /workspace

@@ -73,7 +73,7 @@ if ! cmp -s "$temporary" "$override"; then
   mv -- "$temporary" "$override"
   printf 'Restarting the agents to open the project folder…\n'
 fi
-dc --progress quiet up -d --no-deps --wait --wait-timeout 60 agents
+bash scripts/compose-up.sh agents "${compose[@]}"
 dc exec -T agents sh -c '
   if ! mountpoint -q "$1"; then
     printf "Compose did not mount the project at %s.\n" "$1" >&2

@@ -31,7 +31,7 @@ The agents use OpenAI by default. If you use Anthropic, [change the bot models](
 
 - `make attach`: View the agents’ terminals. Detach with **Ctrl+B**, then **D**.
 - `make down`: Stop the stack and keep its data.
-- `make reset`: Clear local accounts, chats, sign-ins, sessions, and project links.
+- `make reset`: Clear local accounts, chats, sign-ins, sessions, project links, and Docker data.
 
 To restart just at agent, send `@newton reset` in Mattermost.
 
