@@ -17,8 +17,8 @@ services:
       retries: 10
 
   mattermost:
-    image: mattermost/mattermost-team-edition:12.1.0
-    # Team Edition publishes this tag for amd64; Docker emulates it on ARM.
+    build: ./mattermost
+    # Team Edition publishes the base image for amd64; Docker emulates it on ARM.
     platform: linux/amd64
     depends_on:
       postgres:
@@ -36,6 +36,7 @@ services:
       MM_LOGSETTINGS_ENABLEDIAGNOSTICS: "false"
       MM_LOGSETTINGS_ENABLESENTRY: "false"
       MM_PLUGINSETTINGS_ENABLE: "false"
+      MM_THEMESETTINGS_ENABLETHEMESELECTION: "false"
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "false"
       MM_TEAMSETTINGS_EXPERIMENTALDEFAULTCHANNELS: "town-square"
     volumes:

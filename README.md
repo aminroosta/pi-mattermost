@@ -10,7 +10,7 @@ The agents use OpenAI by default. If you use Anthropic, [change the bot models](
    make up
    ```
 
-   Set up Mattermost, sign in to OpenAI/Anthropic, chat with an agent.
+   Set up Mattermost, sign in to OpenAI/Anthropic, chat with an agent. The web app uses a teal, Slack-inspired theme that follows your system’s light or dark appearance.
 
 2. **Add a project.**
 

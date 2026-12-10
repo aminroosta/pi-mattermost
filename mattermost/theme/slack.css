@@ -1,0 +1,178 @@
+@font-face {
+  font-family: "Pi Lato";
+  src: url("Lato-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pi Lato";
+  src: url("Lato-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pi Lato";
+  src: url("Lato-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --pi-surface: 255, 255, 255;
+  --pi-text: 29, 28, 29;
+  --pi-link: 0, 108, 101;
+  --pi-button: 0, 112, 101;
+
+  /* Mattermost sets these tokens inline from its saved theme. */
+  --center-channel-bg: rgb(var(--pi-surface)) !important;
+  --center-channel-bg-rgb: var(--pi-surface) !important;
+  --center-channel-color: rgb(var(--pi-text)) !important;
+  --center-channel-color-rgb: var(--pi-text) !important;
+  --center-channel-color-04: rgba(var(--pi-text), .04) !important;
+  --center-channel-color-08: rgba(var(--pi-text), .08) !important;
+  --center-channel-color-16: rgba(var(--pi-text), .16) !important;
+  --center-channel-color-24: rgba(var(--pi-text), .24) !important;
+  --center-channel-color-32: rgba(var(--pi-text), .32) !important;
+  --center-channel-color-40: rgba(var(--pi-text), .4) !important;
+  --center-channel-color-56: rgba(var(--pi-text), .56) !important;
+  --center-channel-color-64: rgba(var(--pi-text), .64) !important;
+  --center-channel-color-72: rgba(var(--pi-text), .72) !important;
+  --link-color: rgb(var(--pi-link)) !important;
+  --link-color-rgb: var(--pi-link) !important;
+  --button-bg: rgb(var(--pi-button)) !important;
+  --button-bg-rgb: var(--pi-button) !important;
+  --button-bg-08: rgba(var(--pi-button), .08) !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pi-surface: 26, 29, 33;
+    --pi-text: 222, 224, 226;
+    --pi-link: 110, 219, 205;
+  }
+}
+
+body.app__body,
+body.app__body :is(.custom-textarea, .sidebar--right) {
+  color: var(--center-channel-color);
+}
+
+body.app__body :is(a:any-link, .color--link) {
+  color: var(--link-color);
+}
+
+body.app__body.channel-view {
+  --pi-font: "Pi Lato", "Open Sans", system-ui, sans-serif;
+  --sidebar-bg: light-dark(#0b5353, #19191d);
+  --sidebar-header-bg: light-dark(#073b3e, #121317);
+  --sidebar-teambar-bg: var(--sidebar-header-bg);
+  --sidebar-text: #fff;
+  --sidebar-text-rgb: 255, 255, 255;
+  --sidebar-text-hover-bg: light-dark(#176263, #304443);
+  --sidebar-header-text-color: #fff;
+  --sidebar-header-text-color-80: #dcece9;
+  --sidebar-unread-text: #fff;
+  background: var(--sidebar-header-bg);
+  font-family: var(--pi-font);
+}
+
+.channel-view .main-wrapper {
+  background: transparent;
+}
+
+.channel-view #searchFormContainer {
+  color: #fff;
+  background: #ffffff29;
+  border-radius: 6px;
+}
+
+.channel-view #SidebarContainer {
+  background: var(--sidebar-bg);
+}
+
+.channel-view #sidebarTeamMenuButton {
+  color: #fff;
+  font-size: 18px;
+}
+
+.channel-view #SidebarContainer .SidebarLink {
+  margin-inline: 8px;
+  border-radius: 6px;
+  font-size: 15px;
+}
+
+.channel-view .SidebarChannelGroupHeader_text {
+  color: #dcece9;
+  text-transform: lowercase;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+.channel-view .SidebarChannelGroupHeader_text::first-letter {
+  text-transform: uppercase;
+}
+
+.channel-view #SidebarContainer .SidebarChannel.active > .SidebarLink {
+  --sidebar-text-active-color: light-dark(#123f3d, #c9f6ee);
+  --sidebar-text-active-border: transparent;
+  color: var(--sidebar-text-active-color);
+  background: light-dark(#d7f3ed, #25524c);
+}
+
+.channel-view #SidebarContainer .SidebarChannel.active .SidebarChannelLinkLabel {
+  color: var(--sidebar-text-active-color);
+}
+
+.channel-view .SidebarLink .icon-globe::before {
+  content: "#";
+  font: 700 18px var(--pi-font);
+}
+
+.channel-view :is(.post-message__text, .AdvancedTextEditor__body textarea, #channelHeaderTitle, .sidebar--right__title) {
+  font-family: var(--pi-font);
+}
+
+.channel-view .post-message__text {
+  font-size: 15px;
+  line-height: 1.46;
+}
+
+body.app__body .post__header a.post__permalink,
+.channel-view #channel-header :is(.channel-header__icon, .channel-header__favorites.inactive),
+.channel-view #sidebar-right .sidebar--right__header .btn-icon {
+  color: var(--center-channel-color-64);
+}
+
+.channel-view :is(.post, .DirectChannel__profile-picture) .Avatar {
+  border-radius: 6px;
+}
+
+.channel-view .Reaction {
+  border-radius: 999px;
+}
+
+.channel-view .post .Reaction--reacted,
+.channel-view .ThreadFooter .FollowButton.is-active,
+.channel-view #sidebar-right .sidebar--right__header .FollowButton.btn-force-active {
+  color: var(--link-color);
+  background-color: rgba(var(--pi-link), .12);
+  border-color: var(--link-color);
+}
+
+.channel-view .ThreadFooter .FollowButton.is-active .Button_label {
+  color: var(--link-color);
+}
+
+.channel-view .AdvancedTextEditor__body {
+  background-color: light-dark(#fff, #202328);
+  border-radius: 9px;
+}
+
+.channel-view .AdvancedTextEditor__body textarea::placeholder {
+  color: var(--center-channel-color-64);
+  opacity: 1;
+}
