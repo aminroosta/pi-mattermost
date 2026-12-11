@@ -1,4 +1,4 @@
-Newton openai-codex/gpt-6.2-sol:high
-Heisenberg openai-codex/gpt-6.2-sol:high
-Leibniz openai-codex/gpt-6.2-sol:high
-daVinci openai-codex/gpt-6.2-sol:high
+Newton openai-codex/gpt-6.3-astra:high
+Heisenberg openai-codex/gpt-6.3-astra:high
+Leibniz openai-codex/gpt-6.3-astra:medium
+daVinci openai-codex/gpt-6.3-astra:medium
