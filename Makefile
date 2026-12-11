@@ -92,7 +92,7 @@ up:
 	    fi; \
 	  done 3<<< "$$missing_auth"; \
 	fi; \
-	$(LAUNCH) panes "$$owner" </dev/null; \
+	$(LAUNCH) start "$owner" </dev/null; \
 	printf '\n%bAgents are ready.%b Chat in Town Square: %b%s/%s%b\n' "$$accent" "$$reset" "$$value" "$$url" "$$town_square_path" "$$reset"; \
 	if ! $(DC) exec -T agents sh -c 'test -n "$${PI_MATTERMOST_TEAM_ID:-}"' </dev/null; then \
 	  printf 'Add a project folder: %bmake add ../storefront%b\n' "$$value" "$$reset"; \
@@ -103,8 +103,8 @@ down:
 	@$(DC) --progress quiet down && echo 'Mattermost and the agents are stopped. Your data is kept.'
 
 attach:
-	@$(DC) exec -T agents tmux has-session -t '=pi-mattermost' </dev/null >/dev/null 2>&1 || { echo 'No agents are running. Start them with make up.' >&2; exit 1; }
-	@$(DC) exec agents tmux attach-session -t '=pi-mattermost'
+	@$(DC) exec -T agents tmux has-session -t '=pi-mattermost:=activity' </dev/null >/dev/null 2>&1 || { echo 'No agents are running. Start them with make up.' >&2; exit 1; }
+	@$(DC) exec agents tmux attach-session -f read-only -t '=pi-mattermost:=activity'
 
 reset:
 	@set -euo pipefail; \

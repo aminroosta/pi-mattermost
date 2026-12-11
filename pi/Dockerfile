@@ -18,8 +18,9 @@ ENV PI_PLAYWRIGHT_CORE=/usr/local/lib/node_modules/playwright-core
 COPY pi/mux pi/mattermost /usr/local/bin/
 COPY pi/tmux.conf /home/node/.tmux.conf
 COPY SYSTEM.md pi/settings.json pi/bots.mjs pi/bot-roster.txt \
-    pi/run-agent.sh pi/launch-agents.sh \
-    pi/mattermost-cli.ts pi/mattermost-client.ts pi/mattermost-extension.ts /opt/pi-mattermost/
+    pi/launch-agents.sh \
+    pi/mattermost-cli.ts pi/mattermost-client.ts pi/mattermost-extension.ts \
+    pi/mattermost-router.ts pi/mattermost-thread.ts /opt/pi-mattermost/
 COPY pi/avatars/ /opt/pi-mattermost/avatars/
 # Compose mounts the skills at runtime; keep surf pointing at that copy.
 RUN install -d -o node -g node -m 0700 /var/lib/pi-mattermost /var/lib/pi-mattermost/pi \

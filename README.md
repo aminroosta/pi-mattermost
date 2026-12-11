@@ -26,14 +26,15 @@ The agents use OpenAI by default. If you use Anthropic, [change the bot models](
 - Open the channel link and send `@newton Say hi!`
 - When Newton answers in the thread, you’re ready.
 - Untagged replies go to the agent or agents you most recently tagged in that thread. Tag a different agent to switch.
+- Each agent keeps its own session per thread. Send `@newton stop` to interrupt Newton in that thread.
 
 ## Everyday commands
 
-- `make attach`: View the agents’ terminals. Detach with **Ctrl+B**, then **D**.
+- `make attach`: Watch agent activity in a read-only tmux window. Detach with **Ctrl+B**, then **D**.
 - `make down`: Stop the stack and keep its data.
 - `make reset`: Clear local accounts, chats, sign-ins, sessions, project links, and Docker data.
 
-To restart just at agent, send `@newton reset` in Mattermost.
+The Mattermost owner can send `@newton reset` to stop Newton in all threads.
 
 ## Change a model
 

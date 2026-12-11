@@ -5,8 +5,8 @@ umask 077
 session=pi-mattermost
 application=/opt/pi-mattermost
 
-roster=$(node "$application/bots.mjs" roster)
 if [[ "${1:-}" == missing-auth ]]; then
+  roster=$(node "$application/bots.mjs" roster)
   declare -A checked=()
   while IFS=$'\t' read -r _ _ model; do
     provider=${model%%/*}
@@ -19,24 +19,21 @@ if [[ "${1:-}" == missing-auth ]]; then
   exit 0
 fi
 
-[[ "${1:-}" == panes ]] || exit 2
+[[ "${1:-}" == start ]] || exit 2
 owner=${2:?Missing Mattermost owner}
-mx() { mux --session "$session" "$@"; }
+target="=$session:=activity"
+command=(node --experimental-strip-types "$application/mattermost-router.ts" "$owner")
 
-while IFS=$'\t' read -r name display model; do
-  command=("$application/run-agent.sh" "$model" "$name" "$display" "$owner")
-  if ! tmux has-session -t "=$session" 2>/dev/null; then
-    mx tab new agents --cwd /workspace -- "${command[@]}" >/dev/null
-    mx pane rename agents/main "$name" >/dev/null
-  else
-    panes=$(mx list | jq -r '.tabs[] | select(.name == "agents") | .panes[] | select(.exited == false) | .target')
-    if grep -Fxq "agents/$name" <<< "$panes"; then continue; fi
-    if [[ -z "$panes" ]]; then
-      mx tab new agents --cwd /workspace -- "${command[@]}" >/dev/null
-      mx pane rename agents/main "$name" >/dev/null
-    else
-      mx pane split "${panes%%$'\n'*}" --right --name "$name" --cwd /workspace -- "${command[@]}" >/dev/null
-    fi
-  fi
-  tmux select-layout -t "$session:⚙ agents" tiled >/dev/null
-done <<< "$roster"
+# Concurrent make invocations should not start a second router.
+exec 9>/var/lib/pi-mattermost/launch.lock
+flock 9
+
+if ! tmux has-session -t "=$session" 2>/dev/null; then
+  tmux new-session -d -s "$session" -n activity -c /workspace "${command[@]}" 9>&- \
+    \; set-option -w -t "$target" remain-on-exit on
+elif ! tmux has-session -t "$target" 2>/dev/null; then
+  tmux new-window -d -t "=$session:" -n activity -c /workspace "${command[@]}" 9>&- \
+    \; set-option -w -t "$target" remain-on-exit on
+elif [[ $(tmux display-message -p -t "$target" '#{pane_dead}') == 1 ]]; then
+  tmux respawn-pane -t "$target" "${command[@]}" 9>&-
+fi

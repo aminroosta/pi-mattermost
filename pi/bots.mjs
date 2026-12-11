@@ -25,6 +25,10 @@ function parseRoster(text) {
   return bots;
 }
 
+export async function readRoster() {
+  return parseRoster(await readFile(new URL("./bot-roster.txt", import.meta.url), "utf8"));
+}
+
 function parse(text, label) {
   try {
     return JSON.parse(text);
@@ -162,9 +166,9 @@ async function setupBots(input, roster, ownerName) {
   if (preferences.length) await admin.api("PUT", preferencesPath, preferences);
 }
 
-try {
+async function cli() {
   const command = process.argv[2];
-  const roster = parseRoster(await readFile(new URL("./bot-roster.txt", import.meta.url), "utf8"));
+  const roster = await readRoster();
   if (command === "roster") {
     for (const { name, display, model } of roster) console.log([name, display, model].join("\t"));
   } else {
@@ -183,7 +187,9 @@ try {
       console.log([team.id, team.name].join("\t"));
     } else throw new Error("Expected roster, plan, save, setup, owner, or team.");
   }
-} catch (error) {
+}
+
+if (import.meta.main) await cli().catch((error) => {
   console.error(error.message);
   process.exitCode = 1;
-}
+});

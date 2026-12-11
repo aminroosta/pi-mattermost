@@ -20,7 +20,7 @@ name=${name#.}
 [[ "$name" != town-square ]] || fail 'Choose another folder name. Mattermost reserves town-square.'
 mount=/workspace/$name
 
-dc exec -T agents tmux has-session -t '=pi-mattermost' </dev/null >/dev/null 2>&1 ||
+dc exec -T agents tmux has-session -t '=pi-mattermost:=activity' </dev/null >/dev/null 2>&1 ||
   fail 'Start the agents with make up, then add the project again.'
 
 # Compose accepts JSON as YAML. Keep the bind mounts and the selected team here.
@@ -84,7 +84,7 @@ dc exec -T agents sh -c '
     exit 1
   fi
 ' sh "$mount" "$folder" </dev/null
-dc exec -T agents /opt/pi-mattermost/launch-agents.sh panes "$owner" </dev/null
+dc exec -T agents /opt/pi-mattermost/launch-agents.sh start "$owner" </dev/null
 
 url="http://$(dc port mattermost 8065)/$team_name/channels/$name"
 accent= value= reset=
