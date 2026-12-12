@@ -1,5 +1,6 @@
+import { openAsBlob } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 export const directory = "/var/lib/pi-mattermost";
 const tokensPath = join(directory, "bot-tokens.json");
@@ -63,8 +64,7 @@ export class Mattermost {
         form.append(key, String(value));
       }
       for (const [key, path] of files) {
-        const { basename } = await import("node:path");
-        form.append(key, new Blob([await readFile(path)]), basename(path));
+        form.append(key, await openAsBlob(path), basename(path));
       }
       body = form;
     } else if (data !== undefined) {

@@ -3,11 +3,7 @@ set -euo pipefail
 
 project=$1
 shift
-compose=("$@")
-dc() { "${compose[@]}" "$@"; }
-mmctl() { dc exec -T mattermost /mattermost/bin/mmctl --local --json "$@" </dev/null; }
-jq() { dc exec -T agents jq "$@"; }
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+source scripts/compose.sh
 
 home=$(cd -- "$HOME" && pwd -P)
 folder=$(cd -- "$project" 2>/dev/null && pwd -P) || fail "Folder not found: $project"
@@ -33,8 +29,7 @@ else
 fi
 
 saved_team=$(jq -r '.services.agents.environment.PI_MATTERMOST_TEAM_ID // ""' <<< "$current")
-team=$(mmctl team list --no-stat | dc exec -T agents node /opt/pi-mattermost/bots.mjs team "${TEAM:-}" "$saved_team")
-IFS=$'\t' read -r team_id team_name <<< "$team"
+select_team "$saved_team"
 
 temporary=$(mktemp .compose.projects.XXXXXX)
 trap 'rm -f -- "$temporary"' EXIT
@@ -53,27 +48,13 @@ jq -e --arg team "$team_id" --arg folder "$folder" --arg target "$mount" '
 ' <<< "$current" > "$temporary"
 dc -f compose.yaml -f "$temporary" config --quiet
 
-owner=$(mmctl user list --all --no-stat | dc exec -T agents node /opt/pi-mattermost/bots.mjs owner)
-roster=$(dc exec -T agents node /opt/pi-mattermost/bots.mjs roster </dev/null)
-members=("$owner")
-while IFS=$'\t' read -r bot _; do members+=("$bot"); done <<< "$roster"
-
-channel=$(mmctl channel list "$team_id" --no-stat | jq -c --arg name "$name" 'first(.[]? | select(.name == $name)) // empty')
-if [[ -n "$channel" ]]; then
-  channel_id=$(jq -er 'select(.type == "O" and .delete_at == 0) | .id' <<< "$channel") ||
-    fail "Use an active public channel for #$name, or add a folder with a different name."
-fi
-mmctl team users add "$team_id" "${members[@]}" >/dev/null
-if [[ -z "$channel" ]]; then
-  channel_id=$(mmctl channel create --team "$team_id" --name "$name" --display-name "$name" | jq -er '.id')
-fi
-mmctl channel users add "$channel_id" "${members[@]}" >/dev/null
+join_channel "$name"
 
 if ! cmp -s "$temporary" "$override"; then
   mv -- "$temporary" "$override"
   printf 'Restarting the agents to open the project folder…\n'
 fi
-bash scripts/compose-up.sh agents "${compose[@]}"
+compose_up --wait-timeout 120 agents
 dc exec -T agents sh -c '
   if ! mountpoint -q "$1"; then
     printf "Compose did not mount the project at %s.\n" "$1" >&2
@@ -84,12 +65,8 @@ dc exec -T agents sh -c '
     exit 1
   fi
 ' sh "$mount" "$folder" </dev/null
-dc exec -T agents /opt/pi-mattermost/launch-agents.sh start "$owner" </dev/null
+launch start "$owner"
 
 url="http://$(dc port mattermost 8065)/$team_name/channels/$name"
-accent= value= reset=
-if [[ -t 1 && "${TERM:-}" != dumb && -z "${NO_COLOR:-}" ]]; then
-  accent=$'\033[1;36m'; value=$'\033[1;35m'; reset=$'\033[0m'
-fi
 printf '\n%bOpen your project channel:%b %b%s%b\n' "$accent" "$reset" "$value" "$url" "$reset"
 printf 'Send: %b@%s Reply with pong.%b\n' "$value" "${members[1]}" "$reset"

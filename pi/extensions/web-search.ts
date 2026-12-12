@@ -7,26 +7,6 @@ import { Type } from "typebox";
 const WEB_SEARCH_COLLAPSED_DOMAINS = 2;
 const COMMON_SECOND_LEVEL_TLDS = new Set(["ac", "co", "com", "edu", "gov", "net", "org"]);
 
-type SearchResult = { url?: string };
-
-function getTextOutput(result: { content: Array<{ type: string; text?: string }> }) {
-  return result.content
-    .filter((content) => content.type === "text")
-    .map((content) => content.text ?? "")
-    .join("\n")
-    .replace(/\r/g, "")
-    .trim();
-}
-
-function parseSearchResults(output: string): SearchResult[] {
-  try {
-    const parsed = JSON.parse(output);
-    return Array.isArray(parsed) ? parsed.filter((item): item is SearchResult => item && typeof item === "object") : [];
-  } catch {
-    return [];
-  }
-}
-
 function getRootDomain(url: string): string | undefined {
   try {
     const hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
@@ -45,46 +25,38 @@ function getRootDomain(url: string): string | undefined {
   }
 }
 
-function getResultDomains(output: string): string[] {
-  const seen = new Set<string>();
-  const domains: string[] = [];
-
-  for (const item of parseSearchResults(output)) {
-    if (!item.url) continue;
-    const domain = getRootDomain(item.url);
-    if (!domain || seen.has(domain)) continue;
-    seen.add(domain);
-    domains.push(domain);
-  }
-
-  return domains;
-}
-
-function getResultUrls(output: string): string[] {
-  const seen = new Set<string>();
-  const urls: string[] = [];
-
-  for (const item of parseSearchResults(output)) {
-    if (!item.url || seen.has(item.url)) continue;
-    seen.add(item.url);
-    urls.push(item.url);
-  }
-
-  return urls;
-}
-
-function formatCollapsedSearchResult(
-  output: string,
-  query: string,
+function formatSearchResult(
+  result: { content: Array<{ type: string; text?: string }> },
+  options: { expanded: boolean },
   theme: Theme,
+  query: string,
 ) {
-  const domains = getResultDomains(output);
-  const shownDomains = domains.slice(0, WEB_SEARCH_COLLAPSED_DOMAINS);
+  const output = result.content.filter((item) => item.type === "text").map((item) => item.text).join("\n").trim();
+  if (!output) return "";
+
+  const links = new Set<string>();
+  try {
+    const items = JSON.parse(output);
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        if (typeof item?.url !== "string") continue;
+        const link = options.expanded ? item.url : getRootDomain(item.url);
+        if (link) links.add(link);
+      }
+    }
+  } catch { /* Partial results and errors are not JSON. */ }
+
+  if (options.expanded) {
+    if (!links.size) return theme.fg("muted", "no results");
+    return [...links].map((url) => theme.fg("toolOutput", url)).join("\n");
+  }
+
+  const shownDomains = [...links].slice(0, WEB_SEARCH_COLLAPSED_DOMAINS);
   const domainText =
     shownDomains.length > 0
       ? shownDomains.map((domain) => theme.fg("toolOutput", domain)).join(theme.fg("muted", " + "))
       : theme.fg("muted", "no results");
-  const suffix = domains.length > shownDomains.length ? theme.fg("muted", " + ...") : "";
+  const suffix = links.size > shownDomains.length ? theme.fg("muted", " + ...") : "";
 
   return (
     theme.fg("toolTitle", theme.bold("web_search ")) +
@@ -95,26 +67,7 @@ function formatCollapsedSearchResult(
   );
 }
 
-function formatSearchResult(
-  result: { content: Array<{ type: string; text?: string }> },
-  options: { expanded: boolean },
-  theme: Theme,
-  query: string,
-) {
-  const output = getTextOutput(result);
-  if (!output) return "";
-
-  if (!options.expanded) return formatCollapsedSearchResult(output, query, theme);
-
-  const urls = getResultUrls(output);
-  if (urls.length === 0) return theme.fg("muted", "no results");
-  return urls.map((url) => theme.fg("toolOutput", url)).join("\n");
-}
-
-const { chromium } = require(process.env.PI_PLAYWRIGHT_CORE ?? "playwright-core") as typeof import("playwright-core");
-
 // A CDP connection is reused within a Pi process; each search owns a separate background tab.
-
 let browserPromise: Promise<Browser> | undefined;
 
 function abortIfNeeded(signal: AbortSignal | undefined) {
@@ -123,6 +76,7 @@ function abortIfNeeded(signal: AbortSignal | undefined) {
 
 async function connectBrowser(): Promise<Browser> {
   try {
+    const { chromium } = require(process.env.PI_PLAYWRIGHT_CORE ?? "playwright-core") as typeof import("playwright-core");
     const browser = await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 25000 });
     if (!browser.contexts().length) {
       await browser.close();
@@ -139,12 +93,8 @@ function getBrowser(signal: AbortSignal | undefined): Promise<Browser> {
     // A cancelled caller must not abort a handshake used by other searches.
     const connection = connectBrowser();
     browserPromise = connection;
-    void connection.then((browser) => {
-      browser.on("disconnected", () => {
-        if (browserPromise === connection) browserPromise = undefined;
-      });
-    }).catch(() => {});
-    void connection.catch(() => { if (browserPromise === connection) browserPromise = undefined; });
+    const clear = () => { if (browserPromise === connection) browserPromise = undefined; };
+    void connection.then((browser) => browser.once("disconnected", clear), clear);
   }
   const connection = browserPromise;
   if (!signal) return connection;
@@ -162,6 +112,10 @@ async function backgroundPage(browser: Browser): Promise<{ page: Page; close: ()
   const session = await browser.newBrowserCDPSession();
   const marker = `pi-web-search-${randomUUID()}`;
   let targetId: string | undefined;
+  async function cleanup() {
+    if (targetId) await session.send("Target.closeTarget", { targetId }).catch(() => {});
+    await session.detach().catch(() => {});
+  }
   try {
     // Register the listener before creating the target. The marker identifies *our* tab
     // even when other Pi sessions create targets in the same browser concurrently.
@@ -178,19 +132,11 @@ async function backgroundPage(browser: Browser): Promise<{ page: Page; close: ()
     return {
       page,
       close() {
-        return closing ??= (async () => {
-          try {
-            await page.close({ runBeforeUnload: false });
-          } finally {
-            if (targetId) await session.send("Target.closeTarget", { targetId }).catch(() => {});
-            await session.detach().catch(() => {});
-          }
-        })();
+        return closing ??= page.close({ runBeforeUnload: false }).finally(cleanup);
       },
     };
   } catch (error) {
-    if (targetId) await session.send("Target.closeTarget", { targetId }).catch(() => {});
-    await session.detach().catch(() => {});
+    await cleanup();
     throw error;
   }
 }

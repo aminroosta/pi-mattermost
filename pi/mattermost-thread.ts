@@ -19,7 +19,6 @@ type RecordFromPi = {
   message?: Message;
   aborted?: boolean;
 };
-type Response = { resolve: (response: RecordFromPi) => void; reject: (error: Error) => void };
 
 export function mattermostPostId(text: string) {
   return /^\[Mattermost:([a-z0-9]+)\]/.exec(text)?.[1];
@@ -34,7 +33,7 @@ export class ThreadSession {
   private commands = Promise.resolve();
   private queuedCommands = 0;
   private nextId = 0;
-  private responses = new Map<string, Response>();
+  private pending?: { id: string } & PromiseWithResolvers<RecordFromPi>;
   private requests = new Map<string, { report: Report; accepted: boolean; active: boolean }>();
   private idle?: ReturnType<typeof setTimeout>;
   private failure?: string;
@@ -52,7 +51,7 @@ export class ThreadSession {
         if (!this.closing || code && code !== 143) this.log(`Pi exited (${signal ?? code})`);
         this.closing = true;
         clearTimeout(this.idle);
-        for (const response of this.responses.values()) response.reject(new Error("Pi worker exited"));
+        this.pending?.reject(new Error("Pi worker exited"));
         for (const id of this.requests.keys()) this.finish(id, "warning");
         resolve();
       });
@@ -127,20 +126,23 @@ export class ThreadSession {
 
   private async send(type: string, data = {}, id = `command-${++this.nextId}`) {
     if (this.closing) throw new Error("Pi worker is closing");
-    const response = await new Promise<RecordFromPi>((resolve, reject) => {
-      const deadline = setTimeout(() => {
-        reject(new Error(`Pi did not acknowledge ${type}`));
-        void this.close();
-      }, type === "prompt" ? 60_000 : 10_000);
-      this.responses.set(id, {
-        resolve: (value) => { clearTimeout(deadline); resolve(value); },
-        reject: (error) => { clearTimeout(deadline); reject(error); },
-      });
+    // Commands are serialized. Only one acknowledgement can be outstanding.
+    const pending = { id, ...Promise.withResolvers<RecordFromPi>() };
+    this.pending = pending;
+    const deadline = setTimeout(() => {
+      pending.reject(new Error(`Pi did not acknowledge ${type}`));
+      void this.close();
+    }, type === "prompt" ? 60_000 : 10_000);
+    try {
       this.child.stdin.write(JSON.stringify({ id, type, ...data }) + "\n", (error) => {
-        if (error) this.responses.get(id)?.reject(error);
+        if (error) pending.reject(error);
       });
-    }).finally(() => this.responses.delete(id));
-    if (!response.success) throw new Error(response.error || `Pi rejected ${type}`);
+      const response = await pending.promise;
+      if (!response.success) throw new Error(response.error || `Pi rejected ${type}`);
+    } finally {
+      clearTimeout(deadline);
+      this.pending = undefined;
+    }
   }
 
   private read(line: string) {
@@ -154,13 +156,13 @@ export class ThreadSession {
     if (!event?.type) return;
     const { type, message } = event;
     if (type === "response") {
-      if (!event.id) return;
+      if (!this.pending || event.id !== this.pending.id) return;
       const request = this.requests.get(event.id);
       if (request && event.success) {
         if (event.data?.disposition === "handled") this.finish(event.id, "white_check_mark");
         else request.accepted = true;
       }
-      this.responses.get(event.id)?.resolve(event);
+      this.pending.resolve(event);
     } else if (type === "message_start" && message?.role === "user") {
       const text = typeof message.content === "string" ? message.content
         : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
